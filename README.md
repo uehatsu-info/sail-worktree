@@ -73,6 +73,7 @@ sail-worktree up -d
 - Shell variables with the same names as the port variables, every `COMPOSE_*` variable and `SAIL_FILES` are removed from the environment passed to `sail` (also for `stop`) and to `docker compose` in `rm`, because they take precedence over `.env`. `DOCKER_HOST`, `DOCKER_CONTEXT`, the proxy variables and `SSH_AUTH_SOCK` are kept on purpose.
 - Assigned ports are reused on subsequent runs. A recorded value that is not a port number (1 to 65535, from a hand-edited registry) is replaced by a new port.
 - Finally, it runs `vendor/bin/sail up <args>`.
+- The arguments after `up` are passed on to `sail up`, that is `docker compose up`. So `sail-worktree up -d --wait` returns only once the services are running, and healthy for those with a healthcheck (the database services in Sail's generated compose file, such as `mysql`, `pgsql`, `mariadb` and `redis`, have one), for example `sail-worktree up -d --wait && vendor/bin/sail artisan migrate`. `--wait-timeout <seconds>` limits the wait; when the services do not get there, docker compose fails and sail-worktree exits with a non-zero status.
 
 ### 3. `sail-worktree stop`
 

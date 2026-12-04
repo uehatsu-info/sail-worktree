@@ -73,6 +73,7 @@ sail-worktree up -d
 - ポート変数と同名のシェル変数・`COMPOSE_*` の全て・`SAIL_FILES` は、`.env` より優先されてしまうので、`sail` に渡す環境（`stop` も同じ）と `rm` の `docker compose` に渡す環境から外します。`DOCKER_HOST`・`DOCKER_CONTEXT`・プロキシの変数・`SSH_AUTH_SOCK` は意図して使う人がいるので外しません。
 - 割り当て済みのポートは、次回以降も同じ値を再利用します。ポート番号（1〜65535）でない記録値（手で編集したレジストリ）は、新しいポートに置き換えます。
 - 最後に `vendor/bin/sail up <args>` を実行します。
+- `up` の後ろの引数は `sail up`、つまり `docker compose up` にそのまま渡します。そのため `sail-worktree up -d --wait` は、サービスが起動し、healthcheck のあるサービス（Sail が生成する compose ファイルの `mysql`・`pgsql`・`mariadb`・`redis` などのデータベースのサービスにはあります）は healthy になるまで待ってから戻ります。例: `sail-worktree up -d --wait && vendor/bin/sail artisan migrate`。待つ時間の上限は `--wait-timeout <秒数>` で指定できます。サービスがその状態にならないときは docker compose が失敗し、sail-worktree は 0 以外の終了ステータスで終わります。
 
 ### 3. `sail-worktree stop`
 
