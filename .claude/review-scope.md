@@ -10,7 +10,8 @@ How a path is matched:
 
 - A changed path that matches any `three` row makes the whole change tier **three**.
 - Anything else is tier **one**.
-- If every changed file is Markdown (`*.md`), the change is tier **one**, except for this file (`.claude/review-scope.md`), `.claude/orchestration.md` and a change to the "Design rules that are easy to break" section of `AGENTS.md`, which stay **three**.
+- A change to the "Design rules that are easy to break" section of `AGENTS.md` makes the whole change tier **three**, whatever else it changes.
+- If every changed file is Markdown (`*.md`), the change is tier **one**, except for this file (`.claude/review-scope.md`), `.claude/orchestration.md` and the `AGENTS.md` section above, which stay **three**.
 - When a change edits this file, decide the tier with both the version on the base branch (`git show origin/main:.claude/review-scope.md`) and the changed version, and take the higher tier. Otherwise a change could remove its own row and pass with one reviewer.
 - The implementer may raise a tier-one change to **three** when the change clearly touches the risks below, and must say why. A read-only command (`ps`, `ports`, `status`) that starts to write, lock, source `.env` or run a new external program is such a change.
 
