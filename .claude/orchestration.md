@@ -15,7 +15,7 @@ Read by the /orca-conductor skill.
 - merge_method: merge
 - has_ci: yes
 - required_checks: CI/lint, CI/test (ubuntu-latest), CI/test (macos-latest), CI/test (windows-latest)
-- no_auto_merge_paths: .github/**, .goreleaser.yaml, .claude/**, go.mod, go.sum, CLAUDE.md, **/CLAUDE.md, .mcp.json
+- no_auto_merge_paths: .github/**, .goreleaser.*, goreleaser.*, .config/**, .claude/**, go.mod, go.sum, go.work, go.work.sum, **/AGENTS.md, CLAUDE.md, **/CLAUDE.md, CLAUDE.local.md, **/CLAUDE.local.md, .mcp.json
 - tickets: github-issues
 - ticket_scope:
 - ticket_assignee: me
@@ -25,8 +25,13 @@ Read by the /orca-conductor skill.
 - worktree_stop:
 - worktree_stop_dir:
 
-`language` is for reports to the user and the coordinator only; the repository stays in English (see the first note for
-workers). `.claude/**` also covers agent settings added there later.
+`language` is for reports to the user and the coordinator only. Everything written to the repository or to GitHub
+(code, comments, commits, PRs, issues and their comments, by workers or the coordinator) is in English (see the first
+note for workers). `.claude/**` also covers agent settings added there later; `goreleaser.*` and `.config/**` cover
+the other names GoReleaser reads its configuration from; `**/AGENTS.md` covers nested ones only, as the root
+`AGENTS.md` is left open by an accepted policy below.
+
+The user deletes remote branches by hand: the coordinator runs `cleanup-worktree.sh` with `--keep-remote-branch`.
 
 ## Repository summary
 
@@ -51,8 +56,9 @@ by side. Commands run in the worktree root; no services or containers are needed
 
 ## Notes for workers
 
-- Commit messages, PR titles and bodies, issues, code and comments are in English (`AGENTS.md` "Language policy"); only
-  reports to the coordinator are in Japanese. This overrides the language line of the common rules.
+- Commit messages, PR titles and bodies, issue comments, code and comments are in English (as `AGENTS.md` "Language
+  policy" requires for the repository); only reports to the coordinator are in Japanese. This overrides the language
+  line of the common rules.
 - Read `AGENTS.md` first: its "Design rules that are easy to break" are the project's design documents.
 - Tests must pass on Windows too (see "Build and test" in `AGENTS.md`).
 - Remote branches are deleted by the user by hand; do not delete them.

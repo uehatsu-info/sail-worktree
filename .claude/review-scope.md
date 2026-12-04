@@ -24,7 +24,7 @@ How a path is matched:
 | `config.go`, `lock.go`, `check.go`, `prune.go` | The registry (atomic write, migration, schema, `mains`), the lock, `.sail-worktree.json`, the compose path checks, `check` (records the main worktree), `prune` (removes records) | "The registry is written atomically", "The registry lock", "Registry handling in `rm`", "`compose` in `.sail-worktree.json`", "`check` writes only the registry", "`prune` writes only the registry", "Main worktree records (`mains`)" |
 | `git.go`, `project.go` | Worktree root, main worktree, project directory lookup (paths feed the project name hash and decide what `up` and `rm` touch) | "Paths are real paths", "Project directory" |
 | `ports.go` | Port allocation and the free-port test | "Ports" |
-| `go.mod`, `go.sum`, `.github/workflows/**`, `.github/dependabot.yml`, `.goreleaser.yaml`, `.claude/review-scope.md`, `.claude/orchestration.md` | Dependencies, CI, release, this file, and the orchestration config (it decides what the coordinator may merge) | "Build and test", "CI and release", "Language policy" |
+| `go.mod`, `go.sum`, `go.work`, `go.work.sum`, `.github/workflows/**`, `.github/dependabot.yml`, `.goreleaser.*`, `goreleaser.*`, `.config/**`, `.claude/**` | Dependencies, CI, release (GoReleaser reads any of these names), this file, the orchestration config (it decides what the coordinator may merge) and other agent settings | "Build and test", "CI and release", "Language policy" |
 
 ## Tier one
 
