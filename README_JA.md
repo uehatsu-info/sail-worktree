@@ -61,7 +61,6 @@ sail-worktree up -d
 - `.env` がなければメインワークツリーの `.env` をコピーします（なければ `.env.example`）。メインワークツリーのそのパスにプロジェクト（`.sail-worktree.json`、または `artisan` と compose ファイル）が必要です。なければ `up` は何も書かずに止まり、先にワークツリーに `.env` を作るよう求めます。Sail は `.env` をシェルのコードとして実行するので、無関係なディレクトリのファイルを `.env` にしてはいけないからです。コピー元はシンボリックリンクでもかまいませんが、リンク先は通常のファイルでなければなりません。それ以外のもの（読むと待ち続けることになる FIFO など）は拒否します。`.env.example` を使うのは `.env` がまったくないときだけです。`.env` がリンク先の存在しないシンボリックリンク（マウントされていないディスク上のファイルを指しているなど）のときは、`up` は何も書かずに止まります。リンクを直すか、先にワークツリーに `.env` を作ってください。
 - bare リポジトリに linked worktree を作る構成（`git clone --bare` の後に `git worktree add`）には、メインワークツリーのチェックアウトがありません。すべてのワークツリーを linked worktree として扱い、`.env` はそのワークツリー自身の `.env.example`（通常のファイルだけで、リンクは不可。ないときは先に `.env` を作ってください）からコピーし、メインワークツリーは何も記録しません（そのため、どのワークツリーもデフォルトのポートを使いません）。`status` は、メインワークツリーを示す代わりに、リポジトリが bare であることを示します。
 - `vendor/bin/sail` がないときは何も書き込みません。
-- `up` の後ろの引数は `sail up`、つまり `docker compose up` にそのまま渡します。そのため `sail-worktree up -d --wait` は、サービスが起動し、healthcheck のあるサービス（Sail が生成する compose ファイルの `mysql`・`pgsql`・`mariadb`・`redis` などのデータベースのサービスにはあります）は healthy になるまで待ってから戻ります。例: `sail-worktree up -d --wait && vendor/bin/sail artisan migrate`。待つ時間の上限は `--wait-timeout <秒数>` で指定できます。サービスがその状態にならないときは docker compose が失敗し、sail-worktree は 0 以外の終了ステータスで終わります。
 - ネイティブの Windows では、`up`（と `stop`）は何かを読み書きする前に実行を拒否します。WSL2 の中で実行してください（[補足](#補足)を参照）。
 - 各ポート変数に空きポートを割り当てます。デフォルト値の +1 から探索し、メインワークツリー用にデフォルト値は空けておきます。
 - 他のワークツリーの割り当て済みポートと、ホストで使用中のポートは避けます。
@@ -74,6 +73,7 @@ sail-worktree up -d
 - ポート変数と同名のシェル変数・`COMPOSE_*` の全て・`SAIL_FILES` は、`.env` より優先されてしまうので、`sail` に渡す環境（`stop` も同じ）と `rm` の `docker compose` に渡す環境から外します。`DOCKER_HOST`・`DOCKER_CONTEXT`・プロキシの変数・`SSH_AUTH_SOCK` は意図して使う人がいるので外しません。
 - 割り当て済みのポートは、次回以降も同じ値を再利用します。ポート番号（1〜65535）でない記録値（手で編集したレジストリ）は、新しいポートに置き換えます。
 - 最後に `vendor/bin/sail up <args>` を実行します。
+- `up` の後ろの引数は `sail up`、つまり `docker compose up` にそのまま渡します。そのため `sail-worktree up -d --wait` は、サービスが起動し、healthcheck のあるサービス（Sail が生成する compose ファイルの `mysql`・`pgsql`・`mariadb`・`redis` などのデータベースのサービスにはあります）は healthy になるまで待ってから戻ります。例: `sail-worktree up -d --wait && vendor/bin/sail artisan migrate`。待つ時間の上限は `--wait-timeout <秒数>` で指定できます。サービスがその状態にならないときは docker compose が失敗し、sail-worktree は 0 以外の終了ステータスで終わります。
 
 ### 3. `sail-worktree stop`
 
