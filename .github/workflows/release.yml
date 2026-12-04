@@ -4,12 +4,17 @@ on:
   push:
     tags: ["v*"]
 
+# Every job reads the repository or its releases; a job that needs more asks for it itself.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    # GoReleaser creates the release and uploads the archives. A job's block replaces the workflow's, so keep
+    # contents: write when adding to it (packages: write for Docker images, id-token: write for keyless signing).
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +33,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Check that the published binary prints the version of the tag.
+  # Check that the published binary prints the version of the tag. The workflow's contents: read is enough
+  # to download the assets because the release is published, not a draft.
   verify:
     needs: release
     runs-on: ubuntu-latest
