@@ -34,7 +34,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # Check that the published binary prints the version of the tag. The workflow's contents: read is enough
-  # to download the assets because the release is published, not a draft.
+  # to download the assets because the release is published (.goreleaser.yaml sets no release.draft).
   verify:
     needs: release
     runs-on: ubuntu-latest
