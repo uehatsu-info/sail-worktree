@@ -10,7 +10,8 @@ How a path is matched:
 
 - A changed path that matches any `three` row makes the whole change tier **three**.
 - Anything else is tier **one**.
-- If every changed file is Markdown (`*.md`), the change is tier **one**, except for this file (`.claude/review-scope.md`) and a change to the "Design rules that are easy to break" section of `AGENTS.md`, which stay **three**.
+- A change to the "Design rules that are easy to break" section of `AGENTS.md` makes the whole change tier **three**, whatever else it changes.
+- If every changed file is Markdown (`*.md`), the change is tier **one**, except for this file (`.claude/review-scope.md`), `.claude/orchestration.md` and the `AGENTS.md` section above, which stay **three**.
 - When a change edits this file, decide the tier with both the version on the base branch (`git show origin/main:.claude/review-scope.md`) and the changed version, and take the higher tier. Otherwise a change could remove its own row and pass with one reviewer.
 - The implementer may raise a tier-one change to **three** when the change clearly touches the risks below, and must say why. A read-only command (`ps`, `ports`, `status`) that starts to write, lock, source `.env` or run a new external program is such a change.
 
@@ -23,7 +24,7 @@ How a path is matched:
 | `config.go`, `lock.go`, `check.go`, `prune.go` | The registry (atomic write, migration, schema, `mains`), the lock, `.sail-worktree.json`, the compose path checks, `check` (records the main worktree), `prune` (removes records) | "The registry is written atomically", "The registry lock", "Registry handling in `rm`", "`compose` in `.sail-worktree.json`", "`check` writes only the registry", "`prune` writes only the registry", "Main worktree records (`mains`)" |
 | `git.go`, `project.go` | Worktree root, main worktree, project directory lookup (paths feed the project name hash and decide what `up` and `rm` touch) | "Paths are real paths", "Project directory" |
 | `ports.go` | Port allocation and the free-port test | "Ports" |
-| `go.mod`, `go.sum`, `.github/workflows/**`, `.github/dependabot.yml`, `.goreleaser.yaml`, `.claude/review-scope.md` | Dependencies, CI, release, and this file | "Build and test", "CI and release" |
+| `go.mod`, `go.sum`, `go.work`, `go.work.sum`, `.github/workflows/**`, `.github/dependabot.yml`, `.goreleaser.*`, `goreleaser.*`, `.config/**`, `.claude/**` | Dependencies, CI, release (GoReleaser reads any of these names), this file, the orchestration config (it decides what the coordinator may merge) and other agent settings | "Build and test", "CI and release", "Language policy" |
 
 ## Tier one
 
