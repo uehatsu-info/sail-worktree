@@ -232,6 +232,28 @@ func cmdUp(args []string) error {
 	return runSail(c.root, cfg, append([]string{"up"}, args...))
 }
 
+// cmdEnv does what up does up to the saved registry and runs no Sail, for a project that runs docker compose itself.
+func cmdEnv(args []string) error {
+	// Like init, a mistyped option must not run it (run answers -h and --help); this reads and writes nothing.
+	if len(args) > 0 {
+		return fmt.Errorf("unknown argument: %s", args[0])
+	}
+	c, cfg, err := writePorts("env", false)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "run docker compose in %q\n", c.root)
+	// Nothing runs under cleanEnv here: the user's own docker compose takes these over .env. Names only, never values.
+	if names := droppedNames(os.Environ(), cfg.portVarNames()); len(names) > 0 {
+		for i, n := range names {
+			names[i] = cell(n)
+		}
+		fmt.Fprintf(stderr, "warning: the environment sets %s, which docker compose takes over .env; "+
+			"unset them before running docker compose\n", strings.Join(names, ", "))
+	}
+	return nil
+}
+
 // writePorts is what up and env share, in up's order: every refusal, the reads before the lock, the allocation, the
 // writes of .env and the registry and the printed summary. command names the command in its refusals; requireSail is
 // up's refusal of a directory without vendor/bin/sail, made right before the first write. The lock is released when it
@@ -997,6 +1019,20 @@ func filterEnv(environ, drop []string) []string {
 		}
 	}
 	return out
+}
+
+// droppedNames lists, sorted and once each, the names in environ that filterEnv would remove for drop, as environ
+// spells them.
+func droppedNames(environ, drop []string) []string {
+	dropped := dropsEnv(drop)
+	var names []string
+	for _, kv := range environ {
+		if k, _, _ := strings.Cut(kv, "="); dropped(k) && !slices.Contains(names, k) {
+			names = append(names, k)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // dropsEnv reports which environment variable names filterEnv removes: SAIL_FILES, every COMPOSE_* and the names of

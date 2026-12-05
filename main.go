@@ -15,6 +15,7 @@ const usage = `sail-worktree - assign non-conflicting ports to Laravel Sail proj
 Usage:
   sail-worktree init            (optional) write .sail-worktree.json to pin the detected compose file and port variables
   sail-worktree up [args...]    create or update .env, then run sail up (e.g. up -d)
+  sail-worktree env             create or update .env as up does, without Sail (then run docker compose yourself)
   sail-worktree stop            run sail stop
   sail-worktree rm [--registry-only] [-y]
                                 remove containers, networks, volumes and built images, and release the ports
@@ -37,8 +38,8 @@ Usage:
 Run the commands in your Laravel project's directory (the one with artisan and the compose file) or below it.
 The project may be in a subdirectory of the repository. ps, ports, check and prune work anywhere inside the
 repository; check, prune, ps --all and ports --all also work outside a repository. check records the main
-worktree only when run in the project directory or below it. On Windows, up and stop run only inside WSL2 (the Linux
-build); the other commands also run natively.
+worktree only when run in the project directory or below it. On Windows, up, env and stop run only inside WSL2 (the
+Linux build); the other commands also run natively.
 `
 
 func version() string {
@@ -74,7 +75,7 @@ func main() {
 // commands are the commands that run dispatches to; version and the top-level help are answered in main, which also
 // refuses an unknown name with exit status 2 before calling run.
 var commands = map[string]func([]string) error{
-	"init": cmdInit, "up": cmdUp, "stop": cmdStop, "rm": cmdRm, "ports": cmdPorts, "status": cmdStatus,
+	"init": cmdInit, "up": cmdUp, "env": cmdEnv, "stop": cmdStop, "rm": cmdRm, "ports": cmdPorts, "status": cmdStatus,
 	"ps": cmdPs, "check": cmdCheck, "prune": cmdPrune,
 }
 
