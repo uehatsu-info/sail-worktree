@@ -8,7 +8,7 @@ Guidance for AI coding agents (and humans) working on this repository.
 Laravel Sail project run side by side. For each worktree it creates or updates `.env` and assigns ports that do not
 collide with other worktrees or with the host.
 
-Commands: `init`, `up [args...]`, `env`, `stop`, `rm [--registry-only] [-y]`, `ps`, `ports`, `status`, `check`, `prune [-y]`, `version`. See `README.md` for the user-facing behavior.
+Commands: `init [--compose-only]`, `up [args...]`, `env`, `stop`, `rm [--registry-only] [-y]`, `ps`, `ports`, `status`, `check`, `prune [-y]`, `version`. See `README.md` for the user-facing behavior.
 
 - Module: `github.com/uehatsu-info/sail-worktree` (Go version is set by `go.mod`)
 - Install: `go install github.com/uehatsu-info/sail-worktree@latest`, or the binaries attached to each GitHub release
@@ -29,12 +29,12 @@ Commands: `init`, `up [args...]`, `env`, `stop`, `rm [--registry-only] [-y]`, `p
 | File | Role |
 |---|---|
 | `main.go` | Command dispatch (`run`, `helpRequested`: `-h`/`--help` of every command), usage text, `version`, `printErr`/`escapeControl` |
-| `cmd.go` | `init`, `up`, `env` (`cmdEnv`), `writePorts` (the steps `up` and `env` share), `stop`, `rm`, `rmRegistryOnly` (`rm --registry-only`; `heldRecord`, `release`), `parseRmArgs`, `parseYes`/`confirm` (the `-y` argument and prompt of `rm` and `prune`), `mainPorts`/`readMainEnv`/`portsFromEnv`/`mainEnvPorts` (a main worktree's ports), `mainRead`/`recordMainRead`, `upLock` (the lock `up` and `env` take, replaced by tests), `readCopySource` (the source of a new `.env`), `readOwnEnvExample` (the `.env` source in a bare layout), `nativeWindows`/`nativeWindowsError` (`up`, `env` and `stop` refused on native Windows), error messages (`overrideError`), `sailPath`, `cleanEnv`/`filterEnv`/`dropsEnv`/`droppedNames`, `runOutput`/`output` (read-only queries) |
+| `cmd.go` | `init` (`--compose-only`), `up`, `env` (`cmdEnv`), `writePorts` (the steps `up` and `env` share), `stop`, `rm`, `rmRegistryOnly` (`rm --registry-only`; `heldRecord`, `release`), `parseRmArgs`, `parseYes`/`confirm` (the `-y` argument and prompt of `rm` and `prune`), `mainPorts`/`readMainEnv`/`portsFromEnv`/`mainEnvPorts` (a main worktree's ports), `mainRead`/`recordMainRead`, `upLock` (the lock `up` and `env` take, replaced by tests), `readCopySource` (the source of a new `.env`), `readOwnEnvExample` (the `.env` source in a bare layout), `nativeWindows`/`nativeWindowsError` (`up`, `env` and `stop` refused on native Windows), error messages (`overrideError`), `sailPath`, `cleanEnv`/`filterEnv`/`dropsEnv`/`droppedNames`, `runOutput`/`output` (read-only queries) |
 | `env.go` | `.env` parsing and writing (`Raw`, `Get`, `Set`, `portValue`, `duplicateKeys`), port variable detection, override keys, `checkOwnEnv`, `readEnv`/`readEnvIfRegular`/`readOwnEnv` (`readRegularEnv`, `parseEnvFile`, the 1 MiB limit), `writeFileNoFollow` |
 | `config.go` | `.sail-worktree.json` (project config, `validatePortVars`), `detectConfig`, `readSmallFile`/`readBounded`/`openRegular`, the port registry (`loadRegistry`, `maxRegistryFile`, `writeFileAtomic`, `validKey`/`windowsDriveKey`/`keyLinksOK`/`linksStayLocal`, `usableDir`, `MainRecord`, `recordMain`, `forgetWorktree`), `unsafeComposePath`, `composeInsideProject`, `Registry.migrate` (`aliasesOf`, `migrateAliases`), `replacedMain`/`markedBelow`/`projectMarkers` (main records a move left behind) |
 | `ports.go` | Port allocation, `portFree`, `loopbackBindBlocked` |
 | `git.go` | Worktree root and the cwd below it (`worktreeRootAndPrefix`, one `rev-parse` call), main worktree detection (real paths; `parseMainWorktree` flags a bare first entry), `runWorktreeList`/`usageRefused`/`errNoZ` (`git worktree list --porcelain -z`; when git before 2.36 refuses it, run once more without `-z` only with `allowLines`, for the repository the user runs in), `parseWorktreeRecords` (the parser `ps` shares, for both formats; paths come unquoted, so without `-z` a path with a newline is misread) |
-| `project.go` | Project directory lookup (`projectCandidates`, `findMarker`, `findProject` with a `matcher`: `hasConfig`, `isLaravelProject`, `configOrLaravel`; `lookupProject`, `within`), the not-found error and its hints, the main worktree's counterpart (`counterpart`, `isProjectDir`), `surelyNotProject` (the same rule on registry keys, `Lstat` only) |
+| `project.go` | Project directory lookup (`projectCandidates`, `findMarker`, `findProject` with a `matcher`: `hasConfig`, `isLaravelProject`, `configOrLaravel`; `findProjectHere` for `init --compose-only`, `resolveCandidate`; `lookupProject`, `within`), the not-found error and its hints, `warnProjectAbove`, the main worktree's counterpart (`counterpart`, `isProjectDir`), `surelyNotProject` (the same rule on registry keys, `Lstat` only) |
 | `ps.go` | `ps` and its registry view: `entry`, `collectEntries`/`mainEntries` (`registryView.place`/`list`, `gitInRegistryDirs`, `registryPathOK`), `noteHidden`, `foldRegistry`/`foldKey`/`foldMains` (aliases folded in memory, replaced and not-project mains marked), `psPortsCell`, `listWorktrees`/`parseWorktreeList` (on `parseWorktreeRecords`; git through `runGitList`), `attribute`, `cell`/`jsonEscape` |
 | `status.go` | `status`: `report`, `statusEnv`, `statusPorts` (`hostState`, `otherHolders`), `statusAppURL`, `upHint`, `probePort` (replaceable port probe) |
 | `portsview.go` | `ports` (not `ports.go`, which allocates): `portRow`, `portsOf`, `fillHost`, `lookupOwner`/`lsofOwner`, `parseLsof` |
@@ -343,6 +343,12 @@ These come from deliberate decisions; change them only on purpose and update the
   (`artisan` is a regular file and a compose file exists), and then the configuration is detected (`ctx.detected`).
   Keep the file first: it keeps every existing setup on the same directory. `init` takes the nearest directory of either
   kind (`configOrLaravel`), so running it never moves the project somewhere the other commands would not look.
+  `init --compose-only` (#165) looks at the cwd alone (`findProjectHere`: the first of `projectCandidates`, refused
+  when a `vendor` or `node_modules` element skipped it; `resolveCandidate` as for `findProject`), never a parent: a
+  `configOrLaravel` match there is taken as plain `init` takes it, otherwise a compose file (`findMarker`) makes a new
+  project, and only then `warnProjectAbove` warns (best effort) about a project directory further up. The written file
+  is what the other commands find, so their lookup stays as it is. The not-found error suggests the option only for
+  the cwd and only when `subdirsWith` found nothing, so a `docker/` next to the app is not pointed to.
   `ctx.root`/`ctx.main` are the project directories, `ctx.wtTop`/`ctx.mainTop` the worktree roots; the registry keys are
   project directories (the JSON name `worktrees` stays). Rules:
   - The cwd below the root comes from the same git call as the root (`git rev-parse --show-toplevel --show-prefix`),

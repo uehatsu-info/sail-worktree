@@ -23,11 +23,13 @@ go build -o sail-worktree .
 
 Every command except `version` prints the usage for `-h` or `--help` and does nothing else. `up` and `stop` pass their arguments to sail, so for them only a first `-h`/`--help` counts (`up -d --help` is an ordinary `up` that passes `--help` to sail, after writing `.env`); the other commands take it only on its own (`rm -y --help` is an error).
 
-### 1. `sail-worktree init` (optional)
+### 1. `sail-worktree init [--compose-only]` (optional in a Laravel project)
 
-You do not need to run `init`: `up`, `env`, `stop` and `rm` find the compose file and its port variables by themselves (see [Project directory](#project-directory)). Run `init` only to pin that list in a file, for example when detection misses a port (a long-syntax `published:` entry, a flow-style list such as `ports: ['${APP_PORT:-80}:80']`, or ports in an `include:`d file) or when you want to edit the list.
+In a Laravel project you do not need to run `init`: `up`, `env`, `stop` and `rm` find the compose file and its port variables by themselves (see [Project directory](#project-directory)). Run `init` only to pin that list in a file, for example when detection misses a port (a long-syntax `published:` entry, a flow-style list such as `ports: ['${APP_PORT:-80}:80']`, or ports in an `include:`d file) or when you want to edit the list. A project without `artisan` needs the file; write it with `--compose-only` (below).
 
 Run it in your Laravel project's directory (where `artisan` and the compose file are) or below it. It detects port variables such as `${APP_PORT:-80}` from host port mappings like `- '${APP_PORT:-80}:80'` in the compose file and writes `.sail-worktree.json` next to it. It prints "created", or "updated" when it replaces an existing file, overwriting any hand edits. Commit the file to share it with all worktrees, or delete it to go back to detection. The file wins over detection, so if `up` seems to ignore a change to the compose file, check `git status` for a forgotten, untracked `.sail-worktree.json`.
+
+With `--compose-only`, `init` writes the file in the current directory when it has a compose file, even without `artisan`, for a project that runs plain `docker compose` (see [Projects without Sail](#projects-without-sail)). It looks only in the current directory, never in its parents, so run it in the directory with the compose file; it refuses a directory under `vendor` or `node_modules`. A directory that already has `.sail-worktree.json`, or `artisan` and a compose file, is taken as plain `init` takes it. Detection, its limits and the refusals are those of plain `init`. When a directory further up is a project directory too (such as the Laravel app around a `docker/` directory), it warns that commands run in the current directory or below now use the new file; delete the file to go back. The not-found error of every command suggests it when the current directory has a compose file but no `artisan` and no project was found nearby.
 
 #### The `.sail-worktree.json` file
 
@@ -106,7 +108,7 @@ sail-worktree env && docker compose up -d --wait
 ```
 
 - `env` takes no arguments. Everything the [`up`](#2-sail-worktree-up-args) section says up to the saved registry holds for it: it refuses what `up` refuses, in the same order (native Windows, the main worktree, the configuration, a linked `.env`, `COMPOSE_FILE`, `COMPOSE_ENV_FILES` and `SAIL_FILES` in `.env`, ...), copies a new `.env` from the same source, writes the same keys (the port variables, `COMPOSE_PROJECT_NAME`, `SESSION_COOKIE`, and `APP_URL` and `SANCTUM_STATEFUL_DOMAINS` under the same conditions) and records the main worktree's ports the same way. It does not need `vendor/bin/sail`. It prints the ports, then the project directory to run `docker compose` in.
-- A project without `artisan` is found only through `.sail-worktree.json` (see [Project directory](#project-directory)); write it by hand next to the compose file and commit it. For the compose file above:
+- A project without `artisan` is found only through `.sail-worktree.json` (see [Project directory](#project-directory)). Run `sail-worktree init --compose-only` in the directory with the compose file to write it, then commit it, in the main worktree too: a new worktree's `.env` is copied from the main worktree only when its directory is a project. Detection has the [limits of `init`](#1-sail-worktree-init---compose-only-optional-in-a-laravel-project): add a port it misses by hand. For the compose file above it writes:
 
   ```json
   {
@@ -234,7 +236,7 @@ The Laravel project does not have to be at the root of the repository. Every com
 1. the nearest directory with `.sail-worktree.json`, if there is one anywhere up to the worktree root;
 2. otherwise the nearest directory with `artisan` and a compose file (`compose.yaml`, `compose.yml`, `docker-compose.yml` or `docker-compose.yaml`, the first one that exists).
 
-`init` writes into the nearest directory of either kind, never into a directory that has only a compose file (such as `.devcontainer/`). Directories under `vendor` and `node_modules` are skipped, and a `.sail-worktree.json`, or a compose file next to `artisan`, that exists but is not a regular file is an error. `.env`, `vendor/bin/sail`, the compose file and the port assignments all belong to the project directory.
+`init` writes into the nearest directory of either kind, never into a directory that has only a compose file (such as `.devcontainer/`); only `init --compose-only` writes into such a directory, and only into the current one. Directories under `vendor` and `node_modules` are skipped, and a `.sail-worktree.json`, or a compose file next to `artisan`, that exists but is not a regular file is an error. `.env`, `vendor/bin/sail`, the compose file and the port assignments all belong to the project directory.
 
 ```
 myapp/                  <- worktree root
@@ -258,7 +260,7 @@ sail-worktree up -d
 - The main worktree needs the project at the same relative path: `up` copies `.env` from `<main worktree>/laravel/.env` (or `.env.example`), and only if `<main worktree>/laravel` is a project directory (otherwise create `.env` in the worktree first). That directory must not resolve outside the main worktree (followed through symbolic links; Windows junctions are not followed). Only the directory is checked: a `.env` there that is itself a link is followed, as for a project at the root.
 - A project directory that resolves outside the worktree is an error. As with the compose check, a link swapped in after these checks is not caught.
 - When you run `up`, `env`, `stop` or `rm` below the project directory (for example in `laravel/app`), it prints `project directory: "<path>"` to stderr.
-- When no project directory is found, the error names the subdirectories that would be found, and the directories on the way up that have only `artisan` or only a compose file, so running a command at the worktree root tells you where to go.
+- When no project directory is found, the error names the subdirectories that would be found, and the directories on the way up that have only `artisan` or only a compose file, so running a command at the worktree root tells you where to go. When the current directory has only a compose file and no project was found nearby, it suggests `init --compose-only`.
 - The project name is `<main worktree name>-<worktree name>-<hash of the project directory>`, where the two names are lower-cased, each run of characters other than `a-z`, `0-9`, `_` and `-` becomes one `-`, and `-` and `_` are trimmed at both ends. When nothing is left (worktree names without an ASCII letter or digit), `wt` is used instead. For a project at the worktree root this is the same name as before. In a bare repository the main worktree name is the bare directory's (`myapp.git` gives `myapp-git`).
 
 ## Notes
