@@ -8,7 +8,7 @@ Guidance for AI coding agents (and humans) working on this repository.
 Laravel Sail project run side by side. For each worktree it creates or updates `.env` and assigns ports that do not
 collide with other worktrees or with the host.
 
-Commands: `init`, `up [args...]`, `stop`, `rm [--registry-only] [-y]`, `ps`, `ports`, `status`, `check`, `prune [-y]`, `version`. See `README.md` for the user-facing behavior.
+Commands: `init`, `up [args...]`, `env`, `stop`, `rm [--registry-only] [-y]`, `ps`, `ports`, `status`, `check`, `prune [-y]`, `version`. See `README.md` for the user-facing behavior.
 
 - Module: `github.com/uehatsu-info/sail-worktree` (Go version is set by `go.mod`)
 - Install: `go install github.com/uehatsu-info/sail-worktree@latest`, or the binaries attached to each GitHub release
@@ -29,7 +29,7 @@ Commands: `init`, `up [args...]`, `stop`, `rm [--registry-only] [-y]`, `ps`, `po
 | File | Role |
 |---|---|
 | `main.go` | Command dispatch (`run`, `helpRequested`: `-h`/`--help` of every command), usage text, `version`, `printErr`/`escapeControl` |
-| `cmd.go` | `init`, `up`, `stop`, `rm`, `rmRegistryOnly` (`rm --registry-only`; `heldRecord`, `release`), `parseRmArgs`, `parseYes`/`confirm` (the `-y` argument and prompt of `rm` and `prune`), `mainPorts`/`readMainEnv`/`portsFromEnv`/`mainEnvPorts` (a main worktree's ports), `mainRead`/`recordMainRead`, `upLock` (the lock `up` takes, replaced by tests), `readCopySource` (the source of a new `.env`), `readOwnEnvExample` (the `.env` source in a bare layout), `nativeWindows`/`nativeWindowsError` (`up` and `stop` refused on native Windows), error messages, `sailPath`, `cleanEnv`/`filterEnv`, `runOutput`/`output` (read-only queries) |
+| `cmd.go` | `init`, `up`, `env` (`cmdEnv`), `writePorts` (the steps `up` and `env` share), `stop`, `rm`, `rmRegistryOnly` (`rm --registry-only`; `heldRecord`, `release`), `parseRmArgs`, `parseYes`/`confirm` (the `-y` argument and prompt of `rm` and `prune`), `mainPorts`/`readMainEnv`/`portsFromEnv`/`mainEnvPorts` (a main worktree's ports), `mainRead`/`recordMainRead`, `upLock` (the lock `up` and `env` take, replaced by tests), `readCopySource` (the source of a new `.env`), `readOwnEnvExample` (the `.env` source in a bare layout), `nativeWindows`/`nativeWindowsError` (`up`, `env` and `stop` refused on native Windows), error messages (`overrideError`), `sailPath`, `cleanEnv`/`filterEnv`/`dropsEnv`/`droppedNames`, `runOutput`/`output` (read-only queries) |
 | `env.go` | `.env` parsing and writing (`Raw`, `Get`, `Set`, `portValue`, `duplicateKeys`), port variable detection, override keys, `checkOwnEnv`, `readEnv`/`readEnvIfRegular`/`readOwnEnv` (`readRegularEnv`, `parseEnvFile`, the 1 MiB limit), `writeFileNoFollow` |
 | `config.go` | `.sail-worktree.json` (project config, `validatePortVars`), `detectConfig`, `readSmallFile`/`readBounded`/`openRegular`, the port registry (`loadRegistry`, `maxRegistryFile`, `writeFileAtomic`, `validKey`/`windowsDriveKey`/`keyLinksOK`/`linksStayLocal`, `usableDir`, `MainRecord`, `recordMain`, `forgetWorktree`), `unsafeComposePath`, `composeInsideProject`, `Registry.migrate` (`aliasesOf`, `migrateAliases`), `replacedMain`/`markedBelow`/`projectMarkers` (main records a move left behind) |
 | `ports.go` | Port allocation, `portFree`, `loopbackBindBlocked` |
@@ -96,9 +96,9 @@ These come from deliberate decisions; change them only on purpose and update the
   with `O_NONBLOCK|O_NOCTTY`, is checked again with `f.Stat()`, so a FIFO swapped in between does not hang `up` (#123).
   On Unix every open of these reads and writes has `O_NOCTTY`. Limit: a path swapped for a device between the `Stat`
   (or `Lstat`) and the open is still opened, and only refused after it.
-- **Override keys differ per command.** `up` refuses `COMPOSE_FILE`, `COMPOSE_ENV_FILES` and `SAIL_FILES` in `.env`
-  (compose would not read the ports and project name `up` writes). `COMPOSE_PROFILES` is allowed. `rm` also refuses
-  `COMPOSE_PROFILES` because it cannot be undone. `stop` refuses nothing and only warns (best effort, non-main
+- **Override keys differ per command.** `up` (and `env`) refuses `COMPOSE_FILE`, `COMPOSE_ENV_FILES` and `SAIL_FILES`
+  in `.env` (compose would not read the ports and project name `up` writes). `COMPOSE_PROFILES` is allowed. `rm` also
+  refuses `COMPOSE_PROFILES` because it cannot be undone. `stop` refuses nothing and only warns (best effort, non-main
   worktrees; it reads only a regular file and warns that it could not check an existing `.env` it refused), except
   that it refuses native Windows as `up` does.
 - **`rm` is guarded.** It recomputes the project name and requires `COMPOSE_PROJECT_NAME` in `.env` to match exactly.
@@ -265,9 +265,10 @@ These come from deliberate decisions; change them only on purpose and update the
   the records first.
 - **Main worktree records (`mains`).** The registry's `mains` map is keyed by the main worktree's project directory
   (`ctx.main`) and holds `ports`, `defaults` (the compose defaults, used when `.env` drops a variable) and `worktrees`
-  (linked worktrees that have a `worktrees` record). It is a cache: an older version drops it on save, and `up` and
-  `check` record it again. Ports follow one rule (`portsFromEnv`): a valid value in the main's `.env`, the default when
-  the key is absent or empty or there is no `.env`, nothing for an invalid value. The value is read with `portValue`
+  (linked worktrees that have a `worktrees` record). It is a cache: an older version drops it on save, and `up` (or
+  `env`) and `check` record it again. Ports follow one rule (`portsFromEnv`): a valid value in the main's `.env`, the
+  default when the key is absent or empty or there is no `.env`, nothing for an invalid value. The value is read with
+  `portValue`
   (quotes, inline comments, the last line of a duplicated key), as compose and Sail's bash do; `Get` keeps comments and
   reads the first line, because `up` writes its result back and collapses duplicates to the first line. A default counts
   only if it is 1 to 65535 (`validPort`), so a hand-edited recorded default outside that reserves nothing (`loadConfig`
@@ -325,7 +326,9 @@ These come from deliberate decisions; change them only on purpose and update the
   must never return `nil`: a `nil` `exec.Cmd.Env` inherits the whole parent environment. A port variable named
   `COMPOSE_X_PORT` (allowed, as it is no compose setting) is removed on both counts and reaches compose only through the
   `.env` that `up` writes, as every port variable does; a `DOCKER_X_PORT` is removed as a port variable, while
-  `DOCKER_HOST` and the like are kept.
+  `DOCKER_HOST` and the like are kept. `env` runs nothing, so it warns instead: `droppedNames` lists the names of the
+  environment that `cleanEnv` would drop for its configuration (`dropsEnv`, the matching `filterEnv` uses; do not keep
+  a second list), printed through `cell`, never a value. `up` does not warn: Sail runs under `cleanEnv`.
 - **Paths are real paths.** The worktree root, the main worktree and the project directory are resolved through
   symlinks, because the project name contains a hash of the project directory. `Registry.migrate` merges keys an older
   version recorded under a symlinked path, and replaces aliases of root in the current main's `worktrees` list (the only
@@ -334,8 +337,9 @@ These come from deliberate decisions; change them only on purpose and update the
   `migrateAliases` resolves only those again under it (an alias that an older version records in between is folded by a
   later `up`; `rm` leaves it). A registry key is resolved only after `validKey` (on Windows that includes the link
   walk), the re-check included.
-- **Project directory.** `up`, `stop` and `rm` (`lookupProject`) take the nearest directory with `.sail-worktree.json`
-  anywhere up to the worktree root; only when there is none, the nearest directory where `isLaravelProject` holds
+- **Project directory.** `up`, `env`, `stop` and `rm` (`lookupProject`) take the nearest directory with
+  `.sail-worktree.json` anywhere up to the worktree root; only when there is none, the nearest directory where
+  `isLaravelProject` holds
   (`artisan` is a regular file and a compose file exists), and then the configuration is detected (`ctx.detected`).
   Keep the file first: it keeps every existing setup on the same directory. `init` takes the nearest directory of either
   kind (`configOrLaravel`), so running it never moves the project somewhere the other commands would not look.
@@ -398,6 +402,10 @@ These come from deliberate decisions; change them only on purpose and update the
     worktree's own `.env` (`readOwnEnv`, or the copy source) with the override keys refused (`upOverrideKeys`), port
     allocation, then `sailPath` right before the first write, so nothing is written without Sail and the order of the
     existing refusals stays the same.
+  - `env` runs the same steps through `writePorts` (shared with `up`, so the two cannot drift) and stops before Sail:
+    no `sailPath` (that refusal is `up`'s alone) and no `runSail`; it then prints the directory to run `docker compose`
+    in. Its argument check comes before the native Windows refusal: it reads and writes nothing. Refusals that name
+    the command come from `overrideError` (`upOverrideError` is `up`'s wording, which the tests use).
   - `rm` passes only the one compose file to `-f`, so `compose.override.yaml` is not read (volumes defined only there
     are left behind). A broken link named `compose.yaml` is skipped by `findMarker`, so a `docker-compose.yml` next to
     it is used.
@@ -423,8 +431,9 @@ These come from deliberate decisions; change them only on purpose and update the
   the second read (never while docker runs); if it cannot be taken the error says that docker finished and that rm can
   be run again (`down` is idempotent). `--registry-only` has its own rule (above). The main worktree's record stays;
   only the worktree leaves its `worktrees` list (`forgetWorktree`).
-- **The registry lock.** `up`, `rm`, `check` and `prune` update the registry under `lockRegistry` (`registry.json.lock`
-  next to it, `O_EXCL`, mode 0600, pid inside; the file is closed at once because Windows cannot remove an open file).
+- **The registry lock.** `up` (and `env`, through `writePorts`), `rm`, `check` and `prune` update the registry under
+  `lockRegistry` (`registry.json.lock` next to it, `O_EXCL`, mode 0600, pid inside; the file is closed at once because
+  Windows cannot remove an open file).
   `up` reads the main's `.env` (`mainPorts`) before it, after a registry read that is used only as the base of that
   main's record (`recordMainRead`, the rule of `check`; the ports it read are also avoided by this allocation, since a
   record kept as newer may come from an older read; this includes the kept variables it read) and to find alias keys
@@ -463,8 +472,10 @@ These come from deliberate decisions; change them only on purpose and update the
   `validPort` holds; otherwise a new port is searched, so a hand-edited out-of-range value is not written back to `.env`.
 - **Sail sources `.env`.** `vendor/bin/sail` runs `source ./.env` (or `.env.$APP_ENV`), so `.env` is executed as shell
   code. `stop` does not refuse a symlinked `.env` for this reason: calling `sail` directly has the same exposure.
-- **`up` and `stop` refuse native Windows** (`nativeWindowsError`, the first statement of both, before `loadCtx`: no
-  git, no read, no lock, no write; `nativeWindows` is set false by `TestMain` so their tests run on the Windows CI).
+- **`up`, `env` and `stop` refuse native Windows** (`nativeWindowsError`, the first statement of `up` and `stop`, and of
+  `env` after its argument check; before `loadCtx`: no git, no read, no lock, no write; `env` runs no Sail, but the
+  Windows registry is not the one `up` inside WSL2 uses (#136), and native Windows is not its target; `nativeWindows`
+  is set false by `TestMain` so their tests run on the Windows CI).
   There `os/exec` (`lookExtensions`, PATHEXT) runs Composer's `vendor\bin\sail.bat` for `vendor/bin/sail`; its
   `bash "%BIN_TARGET%" %*` runs in `cmd.exe`, which looks for `bash` in the current directory (the project directory,
   `runSail`'s `Dir`) before PATH, so a `bash.exe`, `bash.cmd` or the like there would run on the host; and Sail's

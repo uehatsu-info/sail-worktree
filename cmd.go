@@ -205,16 +205,17 @@ func sessionCookieName(proj string) string { return proj + "-session" }
 // runner runs an external command. Tests replace it.
 var runner = runCmdEnv
 
-// upLock takes the registry lock for up; tests replace it to act between the reads before it and the lock.
+// upLock takes the registry lock for up and env; tests replace it to act between the reads before it and the lock.
 var upLock = lockRegistry
 
 // nativeWindows is true on native Windows (not in WSL2, where the build is linux). Tests replace it.
 var nativeWindows = runtime.GOOS == "windows"
 
-// nativeWindowsError refuses up and stop on native Windows. There os/exec runs Composer's vendor\bin\sail.bat, which
-// runs bash through cmd.exe: cmd.exe looks for it in the project directory before PATH, so a bash.exe, bash.cmd or the
-// like there would run on the host, and Sail's own script stops at its OS check in Git Bash, MSYS2 or Cygwin anyway
-// (Sail supports Windows only through WSL2). It comes before anything is read or written, so up leaves nothing behind.
+// nativeWindowsError refuses up, env and stop on native Windows. There os/exec runs Composer's vendor\bin\sail.bat,
+// which runs bash through cmd.exe: cmd.exe looks for it in the project directory before PATH, so a bash.exe, bash.cmd or
+// the like there would run on the host, and Sail's own script stops at its OS check in Git Bash, MSYS2 or Cygwin anyway
+// (Sail supports Windows only through WSL2). env runs no Sail but is refused too, because the registry on Windows is
+// not the one up inside WSL2 uses (#136). It comes before anything is read or written, so nothing is left behind.
 func nativeWindowsError(command string) error {
 	if !nativeWindows {
 		return nil
@@ -224,32 +225,70 @@ func nativeWindowsError(command string) error {
 }
 
 func cmdUp(args []string) error {
-	if err := nativeWindowsError("up"); err != nil {
+	c, cfg, err := writePorts("up", true)
+	if err != nil {
 		return err
+	}
+	return runSail(c.root, cfg, append([]string{"up"}, args...))
+}
+
+// cmdEnv does what up does up to the saved registry and runs no Sail, for a project that runs docker compose itself.
+func cmdEnv(args []string) error {
+	// Like init, a mistyped option must not run it (run answers -h and --help); this reads and writes nothing.
+	if len(args) > 0 {
+		return fmt.Errorf("unknown argument: %s", args[0])
+	}
+	c, cfg, err := writePorts("env", false)
+	if err != nil {
+		return err
+	}
+	// Nothing runs under cleanEnv here: the user's own docker compose takes these over .env. Names only, never values.
+	if names := droppedNames(os.Environ(), cfg.portVarNames()); len(names) > 0 {
+		for i, n := range names {
+			names[i] = cell(n)
+		}
+		pronoun := "it"
+		if len(names) > 1 {
+			pronoun = "them"
+		}
+		fmt.Fprintf(stderr, "warning: the environment sets %s, which docker compose takes over .env; "+
+			"unset %s before running docker compose\n", strings.Join(names, ", "), pronoun)
+	}
+	fmt.Fprintf(stdout, "run docker compose in %q\n", c.root)
+	return nil
+}
+
+// writePorts is what up and env share, in up's order: every refusal, the reads before the lock, the allocation, the
+// writes of .env and the registry and the printed summary. command names the command in its refusals; requireSail is
+// up's refusal of a directory without vendor/bin/sail, made right before the first write. The lock is released when it
+// returns.
+func writePorts(command string, requireSail bool) (*ctx, *Config, error) {
+	if err := nativeWindowsError(command); err != nil {
+		return nil, nil, err
 	}
 	c, err := loadCtx()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if c.isMain() {
-		return fmt.Errorf("cannot run in the main worktree; run it in a worktree you have created")
+		return nil, nil, fmt.Errorf("cannot run in the main worktree; run it in a worktree you have created")
 	}
 	cfg, err := c.config()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if c.detected && len(cfg.PortVars) == 0 {
-		return noPortVarError(filepath.Join(c.root, cfg.Compose))
+		return nil, nil, noPortVarError(filepath.Join(c.root, cfg.Compose))
 	}
 	envPath := filepath.Join(c.root, ".env")
 	if err := checkOwnEnv(envPath); err != nil {
-		return err
+		return nil, nil, err
 	}
 	// The main's .env is read before the lock, so that a slow drive does not keep other runs waiting, and its base
 	// record before the .env (see recordMainRead). This registry is used only for that and to find alias keys.
 	pre, err := loadRegistry()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	var (
 		base                 MainRecord
@@ -280,19 +319,20 @@ func cmdUp(args []string) error {
 	var preSrc envSource
 	if _, err := os.Lstat(envPath); os.IsNotExist(err) {
 		if preSrcEnv, preSrc, err = readCopySource(c); err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
 	// Reading the registry, choosing ports, writing .env and saving are one step: another up that read the registry
-	// meanwhile would choose the same ports. The lock is released before sail runs, which can take minutes.
+	// meanwhile would choose the same ports. The lock is released when this returns, before up runs sail, which can
+	// take minutes.
 	unlock, err := upLock()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	defer unlock()
 	reg, err := loadRegistry()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	// Before allocatePorts, adopt the keys an older version recorded under an alias path (saved when up succeeds). In a
 	// bare layout c.main is empty, so only the worktrees keys are folded.
@@ -310,14 +350,14 @@ func cmdUp(args []string) error {
 		env, src = preSrcEnv, preSrc
 	} else if os.IsNotExist(err) {
 		if env, src, err = readCopySource(c); err != nil {
-			return err
+			return nil, nil, err
 		}
 	} else if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	if k, ok := env.overrideKey(upOverrideKeys); ok {
-		return upOverrideError(k, src)
+		return nil, nil, overrideError(command, k, src)
 	}
 	// A record kept because it changed meanwhile may come from an older read (a check that waited for the lock), so
 	// what this run read of the main's .env is avoided as well; it is not recorded.
@@ -330,7 +370,7 @@ func cmdUp(args []string) error {
 	}
 	ports, err := allocatePorts(cfg.PortVars, reg.Worktrees[c.root], used, portFree)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	for _, v := range cfg.PortVars {
 		env.Set(v.Name, strconv.Itoa(ports[v.Name]))
@@ -346,12 +386,14 @@ func cmdUp(args []string) error {
 			statefulAdded, statefulWarning = addStatefulDomain(env, u)
 		}
 	}
-	// The first write: nothing is written in a directory without Sail.
-	if _, err := sailPath(c.root); err != nil {
-		return err
+	// The first write: up writes nothing in a directory without Sail. env runs no Sail and does not need it.
+	if requireSail {
+		if _, err := sailPath(c.root); err != nil {
+			return nil, nil, err
+		}
 	}
 	if err := env.Write(envPath); err != nil {
-		return err
+		return nil, nil, err
 	}
 	switch src {
 	case envFromMain, envFromMainExample:
@@ -362,7 +404,7 @@ func cmdUp(args []string) error {
 	previous := reg.Worktrees[c.root]
 	reg.Worktrees[c.root] = ports
 	if err := reg.save(); err != nil {
-		return err
+		return nil, nil, err
 	}
 	unlock()
 	names := make([]string, 0, len(ports))
@@ -386,7 +428,7 @@ func cmdUp(args []string) error {
 	if statefulWarning != "" {
 		fmt.Fprintf(stderr, "warning: %s\n", statefulWarning)
 	}
-	return runSail(c.root, cfg, append([]string{"up"}, args...))
+	return c, cfg, nil
 }
 
 // mainPorts returns the ports that the main worktree's project directory dir uses for vars: the value in its .env
@@ -607,19 +649,22 @@ func readOwnEnvExample(root string) (*envFile, error) {
 	return env, nil
 }
 
-func upOverrideError(key string, src envSource) error {
+func upOverrideError(key string, src envSource) error { return overrideError("up", key, src) }
+
+// overrideError refuses an override key in .env or its copy source for command (up or env, a fixed name).
+func overrideError(command, key string, src envSource) error {
 	switch src {
 	case envOwn:
-		return fmt.Errorf(".env has %s, so up cannot continue (it could point at another compose file); remove that line from .env", key)
+		return fmt.Errorf(".env has %[2]s, so %[1]s cannot continue (it could point at another compose file); remove that line from .env", command, key)
 	case envFromMain:
-		return fmt.Errorf("the main worktree's .env has %s, which would be copied into this .env, so up cannot continue (it could point at another compose file). "+
-			"Remove it from the main .env (this also affects the source of other worktrees), or create .env in this worktree first without that line and run up again", key)
+		return fmt.Errorf("the main worktree's .env has %[2]s, which would be copied into this .env, so %[1]s cannot continue (it could point at another compose file). "+
+			"Remove it from the main .env (this also affects the source of other worktrees), or create .env in this worktree first without that line and run %[1]s again", command, key)
 	case envFromMainExample:
-		return fmt.Errorf("the main worktree's .env.example has %s, which would be copied into this .env, so up cannot continue (it could point at another compose file). "+
-			"Remove it from .env.example, or create .env in this worktree first without that line and run up again", key)
+		return fmt.Errorf("the main worktree's .env.example has %[2]s, which would be copied into this .env, so %[1]s cannot continue (it could point at another compose file). "+
+			"Remove it from .env.example, or create .env in this worktree first without that line and run %[1]s again", command, key)
 	case envFromOwnExample:
-		return fmt.Errorf(".env.example has %s, which would be copied into this .env, so up cannot continue (it could point at another compose file). "+
-			"Remove it from .env.example, or create .env in this worktree first without that line and run up again", key)
+		return fmt.Errorf(".env.example has %[2]s, which would be copied into this .env, so %[1]s cannot continue (it could point at another compose file). "+
+			"Remove it from .env.example, or create .env in this worktree first without that line and run %[1]s again", command, key)
 	}
 	return fmt.Errorf("unknown .env source: %d", src)
 }
@@ -970,19 +1015,41 @@ func cleanEnv(drop []string) []string { return filterEnv(os.Environ(), drop) }
 // when everything is removed: a nil Env makes exec.Cmd inherit the whole parent environment. Variables with an empty
 // name such as Windows' "=C:=C:\..." are kept.
 func filterEnv(environ, drop []string) []string {
-	skip := map[string]bool{"SAIL_FILES": true}
-	for _, k := range drop {
-		skip[strings.ToUpper(k)] = true
-	}
+	dropped := dropsEnv(drop)
 	out := make([]string, 0, len(environ))
 	for _, kv := range environ {
-		k, _, _ := strings.Cut(kv, "=")
-		k = strings.ToUpper(k)
-		if !skip[k] && !strings.HasPrefix(k, "COMPOSE_") {
+		if k, _, _ := strings.Cut(kv, "="); !dropped(k) {
 			out = append(out, kv)
 		}
 	}
 	return out
+}
+
+// droppedNames lists, sorted and once each, the names in environ that filterEnv would remove for drop, as environ
+// spells them.
+func droppedNames(environ, drop []string) []string {
+	dropped := dropsEnv(drop)
+	var names []string
+	for _, kv := range environ {
+		if k, _, _ := strings.Cut(kv, "="); dropped(k) && !slices.Contains(names, k) {
+			names = append(names, k)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// dropsEnv reports which environment variable names filterEnv removes: SAIL_FILES, every COMPOSE_* and the names of
+// drop, compared case-insensitively.
+func dropsEnv(drop []string) func(name string) bool {
+	skip := map[string]bool{"SAIL_FILES": true}
+	for _, k := range drop {
+		skip[strings.ToUpper(k)] = true
+	}
+	return func(name string) bool {
+		k := strings.ToUpper(name)
+		return skip[k] || strings.HasPrefix(k, "COMPOSE_")
+	}
 }
 
 func runCmdEnv(dir string, env []string, name string, args ...string) error {

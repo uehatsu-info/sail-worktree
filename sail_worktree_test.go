@@ -2745,3 +2745,215 @@ func TestRmRegistryOnlyInABareLayout(t *testing.T) {
 		t.Errorf("registry = %+v", reg)
 	}
 }
+
+// clearDroppedEnv unsets, for the rest of the test, every variable that cleanEnv would drop for drop, so that a
+// COMPOSE_* variable of the machine running the tests does not reach env's warning.
+func clearDroppedEnv(t *testing.T, drop ...string) {
+	t.Helper()
+	for _, k := range droppedNames(os.Environ(), drop) {
+		t.Setenv(k, "") // restores the old value afterwards
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// env writes what up writes and runs nothing, also without vendor/bin/sail; a later up keeps the same ports (#164).
+func TestEnvWritesEnvAndRegistryWithoutSail(t *testing.T) {
+	main, wt := setupWorktreeRepo(t)
+	writeFile(t, filepath.Join(main, ".env"), "APP_URL=http://localhost\n")
+	clearDroppedEnv(t, "APP_PORT")
+	calls := captureRunner(t)
+	out := captureStdout(t)
+	errOut := captureStderr(t)
+	if _, err := os.Stat(filepath.Join(wt, "vendor", "bin", "sail")); !os.IsNotExist(err) {
+		t.Fatalf("vendor/bin/sail exists: %v", err)
+	}
+	if err := cmdEnv(nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("env ran %v", *calls)
+	}
+	e, err := readEnv(filepath.Join(wt, ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := projectName(main, wt, wt)
+	port, _ := e.Get("APP_PORT")
+	if v, _ := e.Get("COMPOSE_PROJECT_NAME"); v != proj {
+		t.Errorf("COMPOSE_PROJECT_NAME=%q", v)
+	}
+	if v, _ := e.Get("SESSION_COOKIE"); v != proj+"-session" {
+		t.Errorf("SESSION_COOKIE=%q", v)
+	}
+	if u, _ := e.Get("APP_URL"); u != "http://localhost:"+port {
+		t.Errorf("APP_URL=%q, APP_PORT=%q", u, port)
+	}
+	reg, err := loadRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := reg.Worktrees[wt]["APP_PORT"]; port == "" || port == "80" || strconv.Itoa(p) != port {
+		t.Errorf("APP_PORT=%q, registry = %v", port, reg.Worktrees)
+	}
+	want := "created .env (copied from the main worktree)\n  APP_PORT=" + port + "\n" +
+		fmt.Sprintf("run docker compose in %q\n", wt)
+	if out.String() != want || errOut.Len() != 0 {
+		t.Errorf("stdout = %q, stderr = %q", out.String(), errOut.String())
+	}
+	writeFakeSail(t, wt)
+	if err := cmdUp(nil); err != nil {
+		t.Fatal(err)
+	}
+	e, err = readEnv(filepath.Join(wt, ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := e.Get("APP_PORT"); v != port || len(*calls) != 1 {
+		t.Errorf("up after env: APP_PORT=%q (was %q), calls = %v", v, port, *calls)
+	}
+}
+
+// expectEnvWroteNothing checks that env left no .env and no registry behind and ran nothing.
+func expectEnvWroteNothing(t *testing.T, wt string, calls *[]call) {
+	t.Helper()
+	if _, err := os.Lstat(filepath.Join(wt, ".env")); !os.IsNotExist(err) {
+		t.Errorf(".env was written: %v", err)
+	}
+	reg := mustRegistryPath(t)
+	for _, p := range []string{reg, reg + ".lock"} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Errorf("%s was written: %v", p, err)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Errorf("calls = %v", *calls)
+	}
+}
+
+func TestEnvRefusesArgumentsAndTheMainWorktree(t *testing.T) {
+	main, wt := setupWorktreeRepo(t)
+	calls := captureRunner(t)
+	captureStdout(t)
+	if err := cmdEnv([]string{"-d"}); err == nil || err.Error() != "unknown argument: -d" {
+		t.Errorf("an argument: %v", err)
+	}
+	expectEnvWroteNothing(t, wt, calls)
+	t.Chdir(main)
+	if err := cmdEnv(nil); err == nil || !strings.Contains(err.Error(), "cannot run in the main worktree") {
+		t.Errorf("the main worktree: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(main, ".env")); !os.IsNotExist(err) {
+		t.Errorf("the main's .env was written: %v", err)
+	}
+	expectEnvWroteNothing(t, wt, calls)
+}
+
+func TestEnvRefusesNativeWindows(t *testing.T) {
+	_, wt := setupWorktreeRepo(t)
+	calls := captureRunner(t)
+	nativeWindows = true
+	t.Cleanup(func() { nativeWindows = false })
+	for _, where := range []string{wt, t.TempDir()} { // outside a repository too: git is not asked first
+		t.Chdir(where)
+		if err := cmdEnv(nil); err == nil || !strings.Contains(err.Error(), "env does not run on native Windows") ||
+			!strings.Contains(err.Error(), "inside WSL2") {
+			t.Errorf("in %s: %v", where, err)
+		}
+	}
+	expectEnvWroteNothing(t, wt, calls)
+}
+
+// env refuses the keys up refuses, and names itself in the refusal.
+func TestEnvRefusesOverrideKeys(t *testing.T) {
+	main, wt := setupWorktreeRepo(t)
+	calls := captureRunner(t)
+	captureStdout(t)
+	writeFile(t, filepath.Join(main, ".env"), "SAIL_FILES=x.yaml\n")
+	err := cmdEnv(nil)
+	if want := overrideError("env", "SAIL_FILES", envFromMain); err == nil || err.Error() != want.Error() ||
+		!strings.Contains(err.Error(), "so env cannot continue") || !strings.Contains(err.Error(), "run env again") {
+		t.Errorf("copied from the main: %v", err)
+	}
+	expectEnvWroteNothing(t, wt, calls)
+	writeFile(t, filepath.Join(wt, ".env"), "COMPOSE_FILE=x.yaml\n")
+	err = cmdEnv(nil)
+	if want := overrideError("env", "COMPOSE_FILE", envOwn); err == nil || err.Error() != want.Error() {
+		t.Errorf("own .env: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(wt, ".env")); string(b) != "COMPOSE_FILE=x.yaml\n" {
+		t.Errorf(".env was changed: %q", b)
+	}
+	if reg, err := loadRegistry(); err != nil || len(reg.Worktrees) != 0 {
+		t.Errorf("registry = %v, %v", reg, err)
+	}
+}
+
+// The user's own docker compose takes a COMPOSE_* or port variable of the environment over .env, so env names them,
+// never their values (#164).
+func TestEnvWarnsAboutVariablesThatOverrideEnv(t *testing.T) {
+	main, wt := setupWorktreeRepo(t)
+	writeFile(t, filepath.Join(main, ".env"), "APP_NAME=x\n")
+	clearDroppedEnv(t, "APP_PORT")
+	t.Setenv("COMPOSE_FILE", "secret-compose-value")
+	t.Setenv("app_port", "secret-port-value") // Windows compares names case-insensitively
+	t.Setenv("DOCKER_HOST", "secret-docker-value")
+	captureRunner(t)
+	out := captureStdout(t)
+	errOut := captureStderr(t)
+	if err := cmdEnv(nil); err != nil {
+		t.Fatal(err)
+	}
+	w := errOut.String()
+	if !strings.HasPrefix(w, "warning: the environment sets ") || !strings.Contains(w, "COMPOSE_FILE") ||
+		!strings.Contains(strings.ToUpper(w), "APP_PORT") || strings.Contains(w, "DOCKER_HOST") ||
+		!strings.Contains(w, "; unset them before") || strings.Count(w, "\n") != 1 {
+		t.Errorf("warning = %q", w)
+	}
+	if strings.Contains(w+out.String(), "secret-") {
+		t.Errorf("a value was printed: stdout = %q, stderr = %q", out.String(), w)
+	}
+	if e, err := readEnv(filepath.Join(wt, ".env")); err != nil {
+		t.Fatal(err)
+	} else if v, _ := e.Get("APP_PORT"); v == "" || strings.Contains(v, "secret") {
+		t.Errorf("APP_PORT=%q", v)
+	}
+}
+
+// up runs Sail under cleanEnv, so the variables env warns about do not reach it and up does not warn.
+func TestUpDoesNotWarnAboutVariablesThatOverrideEnv(t *testing.T) {
+	main, wt := setupWorktreeRepo(t)
+	writeFile(t, filepath.Join(main, ".env"), "APP_NAME=x\n")
+	writeFakeSail(t, wt)
+	t.Setenv("COMPOSE_FILE", "x.yaml")
+	t.Setenv("APP_PORT", "1")
+	calls := captureRunner(t)
+	captureStdout(t)
+	errOut := captureStderr(t)
+	if err := cmdUp(nil); err != nil {
+		t.Fatal(err)
+	}
+	if errOut.Len() != 0 || len(*calls) != 1 {
+		t.Errorf("stderr = %q, calls = %v", errOut.String(), *calls)
+	}
+}
+
+func TestDroppedNames(t *testing.T) {
+	environ := []string{"compose_file=a", "COMPOSE_FILE=b", "PATH=x", "=C:=C:\\", "SAIL_FILES=y", "app_port=1",
+		"APP_PORT=2", "app_port=3", "DOCKER_HOST=z", "COMPOSE_PROFILES=", "SAIL_FILES_X=w"}
+	got := droppedNames(environ, []string{"APP_PORT"})
+	want := []string{"APP_PORT", "COMPOSE_FILE", "COMPOSE_PROFILES", "SAIL_FILES", "app_port", "compose_file"}
+	if !slices.Equal(got, want) {
+		t.Errorf("droppedNames = %q, want %q", got, want)
+	}
+	if got := droppedNames([]string{"PATH=x", "=C:=C:\\"}, nil); len(got) != 0 {
+		t.Errorf("droppedNames = %q", got)
+	}
+	// The same rule as filterEnv: what it keeps is exactly what droppedNames does not name.
+	for _, kv := range filterEnv(environ, []string{"APP_PORT"}) {
+		if k, _, _ := strings.Cut(kv, "="); slices.Contains(want, k) {
+			t.Errorf("filterEnv kept %s", kv)
+		}
+	}
+}
