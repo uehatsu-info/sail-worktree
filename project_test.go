@@ -684,6 +684,10 @@ func TestInitArgumentsWriteNothing(t *testing.T) {
 		{[]string{"--bogus", "-h"}, "-h cannot be combined with other arguments"},
 		{[]string{"--bogus"}, "unknown argument: --bogus"},
 		{[]string{"compose.yaml"}, "unknown argument: compose.yaml"},
+		{[]string{"--compose-only", "--bogus"}, "unknown argument: --bogus"},
+		{[]string{"--bogus", "--compose-only"}, "unknown argument: --bogus"},
+		{[]string{"--compose-only", "--help"}, "--help cannot be combined with other arguments"},
+		{[]string{"-h", "--compose-only"}, "-h cannot be combined with other arguments"},
 	} {
 		for _, existing := range []bool{true, false} {
 			files := map[string]string{"compose.yaml": sampleCompose, "artisan": "x\n"}
@@ -894,5 +898,213 @@ func TestUpDoesNotCopyEnvFromANonProjectCounterpart(t *testing.T) {
 				t.Errorf("registry = %+v", reg)
 			}
 		})
+	}
+}
+
+// init --compose-only takes the cwd when it has a compose file, without artisan (#165). Without the option the same
+// directory is not a project: the not-found error suggests the option and nothing is written.
+func TestInitComposeOnly(t *testing.T) {
+	top := initRepo(t, map[string]string{"rust/compose.yaml": sampleCompose, "rust/Cargo.toml": "x\n"}, "rust")
+	dir := filepath.Join(top, "rust")
+	err := cmdInit(nil)
+	hint := fmt.Sprintf("found %q, but no artisan next to it; if this is not a Laravel project, run `sail-worktree init --compose-only` in this directory", filepath.Join(dir, "compose.yaml"))
+	if err == nil || !strings.Contains(err.Error(), "no Laravel project found") || !strings.Contains(err.Error(), hint) {
+		t.Fatalf("error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, configName)); !os.IsNotExist(err) {
+		t.Fatalf("config written without the option: %v", err)
+	}
+	out := captureStdoutFile(t)
+	errOut := captureStderr(t)
+	if err := cmdInit([]string{"--compose-only"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := readConfigAt(t, dir); c.Compose != "compose.yaml" || len(c.PortVars) != 3 {
+		t.Errorf("config = %+v", c)
+	}
+	if s := out(); !strings.Contains(s, "created ") || !strings.Contains(s, "without it, this directory is not a project") {
+		t.Errorf("stdout = %q", s)
+	}
+	if errOut.String() != "" {
+		t.Errorf("stderr = %q", errOut.String())
+	}
+	// The file makes the directory a project for the other commands' lookup.
+	if root, cand, _, err := lookupProject(top, "rust/"); err != nil || cand == nil || root != dir {
+		t.Errorf("lookupProject = %q, %v, %v", root, cand, err)
+	}
+}
+
+// The hint names --compose-only only for the cwd, and not when a project was found nearby (#165).
+func TestInitComposeOnlyHintOnlyForTheCwd(t *testing.T) {
+	top := initRepo(t, map[string]string{"compose.yaml": sampleCompose, "docs/x.md": "x\n"}, "docs")
+	err := cmdInit(nil)
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("found %q, but no artisan next to it", filepath.Join(top, "compose.yaml"))) || strings.Contains(err.Error(), "--compose-only") {
+		t.Errorf("error = %v", err)
+	}
+	top = initRepo(t, map[string]string{".devcontainer/compose.yaml": sampleCompose, "laravel/compose.yaml": sampleCompose, "laravel/artisan": "x\n"}, ".devcontainer")
+	err = cmdInit(nil)
+	if err == nil || !strings.Contains(err.Error(), `a project found in: "laravel"`) || strings.Contains(err.Error(), "--compose-only") {
+		t.Errorf("error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(top, ".devcontainer", configName)); !os.IsNotExist(err) {
+		t.Errorf("config written: %v", err)
+	}
+}
+
+// --compose-only never walks up: a compose file only in a parent is not taken, and nothing is written (#165).
+func TestInitComposeOnlyNeverTakesAParent(t *testing.T) {
+	for _, files := range []map[string]string{
+		{"compose.yaml": sampleCompose, "src/x.rs": "x\n"},
+		{"compose.yaml": sampleCompose, "artisan": "x\n", "src/x.rs": "x\n"},
+		{configName: "{\"compose\": \"compose.yaml\", \"port_vars\": []}\n", "compose.yaml": sampleCompose, "src/x.rs": "x\n"},
+	} {
+		top := initRepo(t, files, "src")
+		err := cmdInit([]string{"--compose-only"})
+		want := fmt.Sprintf("no compose file (compose.yaml, compose.yml, docker-compose.yml, docker-compose.yaml) found in %q; --compose-only looks only in the current directory", filepath.Join(top, "src"))
+		if err == nil || err.Error() != want {
+			t.Errorf("error = %v, want %s", err, want)
+		}
+		if _, err := os.Stat(filepath.Join(top, "src", configName)); !os.IsNotExist(err) {
+			t.Errorf("config written in the cwd: %v", err)
+		}
+		if b, err := os.ReadFile(filepath.Join(top, configName)); err == nil && string(b) != files[configName] {
+			t.Errorf("the parent's config was changed: %q", b)
+		} else if err != nil && files[configName] != "" {
+			t.Error(err)
+		}
+	}
+}
+
+// In a Laravel project directory, or one with .sail-worktree.json, --compose-only writes what plain init writes there,
+// with no warning about a project further up (the commands' lookup does not change) (#165).
+func TestInitComposeOnlyInAProjectDirectory(t *testing.T) {
+	files := map[string]string{"compose.yaml": sampleCompose, "artisan": "x\n", "app/compose.yaml": sampleCompose, "app/artisan": "x\n"}
+	var want [2][]byte
+	for i, args := range [][]string{nil, {"--compose-only"}} {
+		top := initRepo(t, files, "app")
+		captureStdoutFile(t)
+		errOut := captureStderr(t)
+		if err := cmdInit(args); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(filepath.Join(top, "app", configName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[i] = b
+		if errOut.String() != "" {
+			t.Errorf("%q: stderr = %q", args, errOut.String())
+		}
+	}
+	if string(want[0]) != string(want[1]) {
+		t.Errorf("plain init wrote %s, --compose-only wrote %s", want[0], want[1])
+	}
+
+	top := initRepo(t, map[string]string{"docker/compose.dev.yml": sampleCompose, configName: `{"compose":"docker/compose.dev.yml","port_vars":[]}`}, ".")
+	out := captureStdoutFile(t)
+	if err := cmdInit([]string{"--compose-only"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := readConfigAt(t, top); c.Compose != "docker/compose.dev.yml" || len(c.PortVars) != 3 {
+		t.Errorf("config = %+v", c)
+	}
+	if s := out(); !strings.Contains(s, "updated ") || !strings.Contains(s, "go back to detection") {
+		t.Errorf("stdout = %q", s)
+	}
+}
+
+// A compose-only directory below a project directory becomes a nested project, with a warning (#165).
+func TestInitComposeOnlyWarnsAboutAProjectAbove(t *testing.T) {
+	top := initRepo(t, map[string]string{"compose.yaml": sampleCompose, "artisan": "x\n", "docker/compose.yaml": sampleCompose}, "docker")
+	captureStdoutFile(t)
+	errOut := captureStderr(t)
+	if err := cmdInit([]string{"--compose-only"}); err != nil {
+		t.Fatal(err)
+	}
+	readConfigAt(t, filepath.Join(top, "docker"))
+	want := fmt.Sprintf("warning: %q is a project directory too; commands run in %q or below now use this one (delete %q to go back)\n", top, filepath.Join(top, "docker"), filepath.Join(top, "docker", configName))
+	if errOut.String() != want {
+		t.Errorf("stderr = %q, want %q", errOut.String(), want)
+	}
+	if _, err := os.Stat(filepath.Join(top, configName)); !os.IsNotExist(err) {
+		t.Errorf("config written at the root: %v", err)
+	}
+}
+
+// --compose-only at the worktree root, below vendor, and outside a repository (#165).
+func TestInitComposeOnlyWhereTheCwdIs(t *testing.T) {
+	top := initRepo(t, map[string]string{"compose.yaml": sampleCompose}, ".")
+	captureStdoutFile(t)
+	if err := cmdInit([]string{"--compose-only"}); err != nil {
+		t.Fatal(err)
+	}
+	readConfigAt(t, top)
+
+	top = initRepo(t, map[string]string{"vendor/acme/compose.yaml": sampleCompose}, "vendor/acme")
+	err := cmdInit([]string{"--compose-only"})
+	if want := fmt.Sprintf("%q is below vendor or node_modules, which never hold the project", filepath.Join(top, "vendor", "acme")); err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %s", err, want)
+	}
+	if _, err := os.Stat(filepath.Join(top, "vendor", "acme", configName)); !os.IsNotExist(err) {
+		t.Errorf("config written under vendor/: %v", err)
+	}
+
+	outside := realTempDir(t)
+	writeFile(t, filepath.Join(outside, "compose.yaml"), sampleCompose)
+	t.Chdir(outside)
+	if err := cmdInit([]string{"--compose-only"}); err == nil || !strings.Contains(err.Error(), "run this inside a git repository") {
+		t.Errorf("error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, configName)); !os.IsNotExist(err) {
+		t.Errorf("config written outside a repository: %v", err)
+	}
+}
+
+// The compose file follows the marker rules: the first existing name decides, one that is not a regular file is an
+// error, a link to a regular file is followed. A linked .sail-worktree.json is not written through (#165).
+func TestInitComposeOnlyMarkerRules(t *testing.T) {
+	top := initRepo(t, map[string]string{"compose.yaml/x": "x\n", "compose.yml": sampleCompose}, ".")
+	if err := cmdInit([]string{"--compose-only"}); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
+		t.Errorf("a directory named compose.yaml is not refused: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(top, configName)); !os.IsNotExist(err) {
+		t.Errorf("config written: %v", err)
+	}
+
+	top = initRepo(t, map[string]string{"docker/compose.dev.yml": sampleCompose}, ".")
+	symlinkOrSkip(t, filepath.Join(top, "docker", "compose.dev.yml"), filepath.Join(top, "compose.yaml"))
+	captureStdoutFile(t)
+	if err := cmdInit([]string{"--compose-only"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := readConfigAt(t, top); c.Compose != "compose.yaml" || len(c.PortVars) != 3 {
+		t.Errorf("config = %+v", c)
+	}
+
+	top = initRepo(t, map[string]string{"compose.yaml": sampleCompose}, ".")
+	target := filepath.Join(realTempDir(t), "target")
+	writeFile(t, target, "keep\n")
+	symlinkOrSkip(t, target, filepath.Join(top, configName))
+	err := cmdInit([]string{"--compose-only"})
+	if err == nil || !strings.Contains(err.Error(), "replace it with a real file") {
+		t.Errorf("a linked %s is not refused: %v", configName, err)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "keep\n" {
+		t.Errorf("link target was rewritten: %q", b)
+	}
+}
+
+// --compose-only keeps init's refusals: no port variable, a reserved name (#165).
+func TestInitComposeOnlyRefusals(t *testing.T) {
+	top := initRepo(t, map[string]string{"compose.yaml": "services: {}\n"}, ".")
+	if err := cmdInit([]string{"--compose-only"}); err == nil || err.Error() != noPortVarError(filepath.Join(top, "compose.yaml")).Error() {
+		t.Errorf("error = %v", err)
+	}
+	top = initRepo(t, map[string]string{"compose.yaml": "services:\n  app:\n    ports:\n      - '${SAIL_SHARE_SERVER_PORT:-8080}:80'\n"}, ".")
+	if err := cmdInit([]string{"--compose-only"}); err == nil || !strings.Contains(err.Error(), "SAIL_SHARE_SERVER_PORT") {
+		t.Errorf("error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(top, configName)); !os.IsNotExist(err) {
+		t.Errorf("config written: %v", err)
 	}
 }

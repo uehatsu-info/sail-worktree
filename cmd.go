@@ -29,8 +29,12 @@ func cwd() (string, error) { return os.Getwd() }
 
 func cmdInit(args []string) error {
 	// init replaces .sail-worktree.json, so a mistyped option must not run it (run answers -h and --help).
-	if len(args) > 0 {
-		return fmt.Errorf("unknown argument: %s", args[0])
+	composeOnly := false
+	for _, a := range args {
+		if a != "--compose-only" {
+			return fmt.Errorf("unknown argument: %s", a)
+		}
+		composeOnly = true
 	}
 	dir, err := cwd()
 	if err != nil {
@@ -40,11 +44,25 @@ func cmdInit(args []string) error {
 	if err != nil {
 		return fmt.Errorf("run this inside a git repository: %w", err)
 	}
-	root, cand, err := findProject(wtTop, prefix, configOrLaravel)
+	var root string
+	var cand *candidate
+	newProject := false
+	if composeOnly {
+		// A project directory here is taken as plain init would take it; only a compose file alone makes a new one.
+		if root, cand, err = findProjectHere(wtTop, prefix, configOrLaravel); err == nil && cand == nil {
+			root, cand, err = findProjectHere(wtTop, prefix, markerIn(composeNames))
+			newProject = cand != nil
+		}
+	} else {
+		root, cand, err = findProject(wtTop, prefix, configOrLaravel)
+	}
 	if err != nil {
 		return err
 	}
 	if cand == nil {
+		if composeOnly {
+			return fmt.Errorf("no compose file (%s) found in %q; --compose-only looks only in the current directory", strings.Join(composeNames, ", "), filepath.Join(wtTop, filepath.FromSlash(strings.TrimSuffix(prefix, "/"))))
+		}
 		return projectNotFoundError(wtTop, prefix)
 	}
 	path := filepath.Join(root, configName)
@@ -72,9 +90,17 @@ func cmdInit(args []string) error {
 	} else {
 		fmt.Printf("created %q\n", path)
 	}
-	fmt.Println("commit it to share it with all worktrees, or delete it to go back to detection")
+	if newProject {
+		// Without artisan there is nothing to detect: the file is what makes this directory a project.
+		fmt.Println("commit it to share it with all worktrees; without it, this directory is not a project")
+	} else {
+		fmt.Println("commit it to share it with all worktrees, or delete it to go back to detection")
+	}
 	for _, v := range cfg.PortVars {
 		fmt.Printf("  %s (default %d)\n", v.Name, v.Default)
+	}
+	if newProject {
+		warnProjectAbove(wtTop, prefix, root)
 	}
 	return nil
 }

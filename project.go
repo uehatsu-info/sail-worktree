@@ -13,7 +13,7 @@ import (
 // The project directory is found from the cwd up to the worktree root, so the Laravel project can live in a
 // subdirectory of the repository: the nearest directory with .sail-worktree.json wins, and without one anywhere, the
 // nearest directory with artisan and a compose file (lookupProject). init writes into the nearest directory of either
-// kind.
+// kind, and init --compose-only into the cwd alone, which only needs a compose file (findProjectHere).
 
 var composeNames = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
 
@@ -115,18 +115,52 @@ func findProject(wtTop, prefix string, match matcher) (string, *candidate, error
 			continue
 		}
 		cands[i].marker = name
-		// The candidate is built from real paths already; resolving it again normalizes what git may leave as typed
-		// (case and short names on Windows), so the hash in the project name is stable.
-		root, err := realPath(cands[i].dir)
+		root, err := resolveCandidate(wtTop, cands[i])
 		if err != nil {
 			return "", nil, err
-		}
-		if !within(wtTop, root) {
-			return "", nil, fmt.Errorf("the project directory %q resolves outside the worktree %q", cands[i].dir, wtTop)
 		}
 		return root, &cands[i], nil
 	}
 	return "", nil, nil
+}
+
+// resolveCandidate returns the real path of a chosen candidate, which must stay inside wtTop. The candidate is built
+// from real paths already; resolving it again normalizes what git may leave as typed (case and short names on
+// Windows), so the hash in the project name is stable.
+func resolveCandidate(wtTop string, c candidate) (string, error) {
+	root, err := realPath(c.dir)
+	if err != nil {
+		return "", err
+	}
+	if !within(wtTop, root) {
+		return "", fmt.Errorf("the project directory %q resolves outside the worktree %q", c.dir, wtTop)
+	}
+	return root, nil
+}
+
+// findProjectHere is findProject for the cwd alone (init --compose-only): no parent is ever looked at. The cwd is the
+// first candidate, unless a vendor or node_modules element of prefix made projectCandidates skip it ("/"-separated
+// rel against the trimmed prefix, so the comparison holds on Windows too).
+func findProjectHere(wtTop, prefix string, match matcher) (string, *candidate, error) {
+	cands, err := projectCandidates(wtTop, prefix)
+	if err != nil {
+		return "", nil, err
+	}
+	here := strings.TrimSuffix(prefix, "/")
+	if len(cands) == 0 || cands[0].rel != here {
+		return "", nil, fmt.Errorf("%q is below vendor or node_modules, which never hold the project", filepath.Join(wtTop, filepath.FromSlash(here)))
+	}
+	c := cands[0]
+	name, ok, err := match(c.dir)
+	if err != nil || !ok {
+		return "", nil, err
+	}
+	c.marker = name
+	root, err := resolveCandidate(wtTop, c)
+	if err != nil {
+		return "", nil, err
+	}
+	return root, &c, nil
 }
 
 // subdirsWith lists the direct subdirectories of the cwd's directory and of wtTop that match accepts, relative to
@@ -286,12 +320,28 @@ func warnIgnoredNearerProject(wtTop, prefix, root string, chosen *candidate) {
 	}
 }
 
+// warnProjectAbove warns when init --compose-only made the cwd a project below another project directory: commands run
+// there or below now use the new one. It is best effort: errors only mean no warning.
+func warnProjectAbove(wtTop, prefix, root string) {
+	cands, err := projectCandidates(wtTop, prefix)
+	if err != nil {
+		return
+	}
+	for _, c := range cands[min(1, len(cands)):] {
+		if _, ok, err := configOrLaravel(c.dir); err == nil && ok {
+			fmt.Fprintf(stderr, "warning: %q is a project directory too; commands run in %q or below now use this one (delete %q to go back)\n", c.dir, root, filepath.Join(root, configName))
+			return
+		}
+	}
+}
+
 // projectNotFoundError tells where to run the commands. The hints name subdirectories that would be found, and
 // directories on the way up that have only half of a Laravel project.
 func projectNotFoundError(wtTop, prefix string) error {
 	msg := fmt.Sprintf("no Laravel project found in this directory or its parents up to the worktree root %q\n"+
 		"looked for %s, or a compose file next to %s; run this in your Laravel project's directory", wtTop, configName, artisanName)
-	if dirs := subdirsWith(wtTop, prefix, configOrLaravel); len(dirs) > 0 {
+	dirs := subdirsWith(wtTop, prefix, configOrLaravel)
+	if len(dirs) > 0 {
 		msg += fmt.Sprintf("\na project found in: %s", quoteList(dirs))
 	}
 	if cands, err := projectCandidates(wtTop, prefix); err == nil {
@@ -302,6 +352,11 @@ func projectNotFoundError(wtTop, prefix string) error {
 			switch {
 			case cerr == nil && ok && !hasArtisan:
 				msg += fmt.Sprintf("\nfound %q, but no %s next to it", filepath.Join(c.dir, compose), artisanName)
+				// Only for the cwd, the one directory --compose-only takes, and not when a project was found nearby,
+				// so that a docker/ or .devcontainer/ next to the app is not suggested as a project.
+				if c.rel == strings.TrimSuffix(prefix, "/") && len(dirs) == 0 {
+					msg += "; if this is not a Laravel project, run `sail-worktree init --compose-only` in this directory"
+				}
 			case cerr == nil && !ok && hasArtisan:
 				msg += fmt.Sprintf("\nfound %s in %q, but no compose file (%s) next to it", artisanName, c.dir, strings.Join(composeNames, ", "))
 			}
