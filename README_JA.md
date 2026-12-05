@@ -65,6 +65,7 @@ sail-worktree up -d
 - `vendor/bin/sail` がないときは何も書き込みません。Sail を使わず素の `docker compose` で動かすプロジェクトでは、代わりに `env` を使います（[Sail を使わないプロジェクト](#sail-を使わないプロジェクト)を参照）。
 - ネイティブの Windows では、`up`（と `env`・`stop`）は何かを読み書きする前に実行を拒否します。WSL2 の中で実行してください（[補足](#補足)を参照）。
 - 各ポート変数に空きポートを割り当てます。デフォルト値の +1 から探索し、メインワークツリー用にデフォルト値は空けておきます。
+- ポート変数は、`.env` ですでにその変数を設定している行に書きます。`.env` にまだない変数は末尾に追加します。ポート変数を参照する行（`${NAME}`、`$NAME`、`${NAME:-...}`）は、その変数を設定する行より下に置いてください。上にあると、docker compose と Sail には空の値（または参照に書いた既定値）が見え、ほかの `.env` ローダーにも値は見えません。ですから `.env.example` とメインワークツリーの `.env` では、ポート変数を先頭近く、それを参照するどの行よりも上に並べてください（[Sail を使わないプロジェクト](#sail-を使わないプロジェクト)を参照）。書いた `.env` が、ポート変数を設定する行より上でその変数を参照しているときは、`up` は Sail を起動する前に標準エラーに警告を出します。警告は変数の名前だけを示し、値や行は決して示しません。何も変えず、終了ステータスも変えません。`.env` はほかの確認と同じく 1 行ずつ読みます。単一引用符で囲んだ値の中の参照は数えません（compose、bash、よく使われるローダーは展開しません）。複数行の引用符付きの値の中の行も、それぞれ 1 行として数えます。
 - 他のワークツリーの割り当て済みポートと、ホストで使用中のポートは避けます。
 - `COMPOSE_PROJECT_NAME` を設定し、`APP_URL` のポートも更新します。
 - `SESSION_COOKIE` を `<COMPOSE_PROJECT_NAME>-session` に設定します（既存の値は上書きします）。`localhost` はポートが違っても Cookie を共有するので、名前を分けないとワークツリー同士のログインが混ざります。
@@ -107,7 +108,7 @@ cd ../myapp-feature-x
 sail-worktree env && docker compose up -d --wait
 ```
 
-- `env` は引数を取りません。[`up`](#2-sail-worktree-up-args) の節に書いたことは、レジストリの保存までそのまま当てはまります。`up` が拒否するものを同じ順に拒否し（ネイティブの Windows、メインワークツリー、設定、リンクの `.env`、`.env` の `COMPOSE_FILE`・`COMPOSE_ENV_FILES`・`SAIL_FILES` など）、新しい `.env` を同じところからコピーし、同じキー（ポート変数、`COMPOSE_PROJECT_NAME`、`SESSION_COOKIE`、同じ条件で `APP_URL` と `SANCTUM_STATEFUL_DOMAINS`）を書き、メインワークツリーのポートも同じように記録します。`vendor/bin/sail` は要りません。ポートを表示し、続けて `docker compose` を実行するプロジェクトディレクトリを表示します。
+- `env` は引数を取りません。[`up`](#2-sail-worktree-up-args) の節に書いたことは、レジストリの保存までそのまま当てはまります。`up` が拒否するものを同じ順に拒否し（ネイティブの Windows、メインワークツリー、設定、リンクの `.env`、`.env` の `COMPOSE_FILE`・`COMPOSE_ENV_FILES`・`SAIL_FILES` など）、新しい `.env` を同じところからコピーし、同じキー（ポート変数、`COMPOSE_PROJECT_NAME`、`SESSION_COOKIE`、同じ条件で `APP_URL` と `SANCTUM_STATEFUL_DOMAINS`）を書き、メインワークツリーのポートも同じように記録します。`vendor/bin/sail` は要りません。ポートを表示し、続けて `docker compose` を実行するプロジェクトディレクトリを表示します。ポート変数を設定する行より上での参照については、`up` と同じ警告を出します（次の項目を参照）。
 - `artisan` のないプロジェクトは `.sail-worktree.json` でしか見つかりません（[プロジェクトディレクトリ](#プロジェクトディレクトリ)を参照）。compose ファイルのあるディレクトリで `sail-worktree init --compose-only` を実行して書き、メインワークツリーでもコミットしてください。新しいワークツリーの `.env` は、メインワークツリーのそのディレクトリがプロジェクトのときだけコピーされます。検出には [`init` の限界](#1-sail-worktree-init---compose-onlylaravel-プロジェクトでは任意)があるので、拾えないポートは手で足してください。上の compose ファイルなら次のように書きます。
 
   ```json
@@ -124,6 +125,17 @@ sail-worktree env && docker compose up -d --wait
 - `docker compose` はプロジェクトディレクトリで実行してください。そうすると compose ファイルが見つかり、`env` が書いた `.env`（プロジェクト名とポートはここから来ます）が読まれます。`compose` が、docker compose がそこで自分では見つけないファイル（別の名前や、サブディレクトリのファイル）を指すときは、両方を指定します: `docker compose --project-directory . -f docker/compose.yaml up -d --wait`。
 - ポート変数、`COMPOSE_*` 変数、`SAIL_FILES` をシェルで export しないでください。自分で実行する `docker compose` は、それを `.env` より優先します（sail-worktree がそれを除くのは、自分で実行する Sail と docker のコマンドだけです）。環境にそれがあると、`env` は標準エラーに警告を出します。警告は変数の名前だけを示し、値は決して示しません（名前は、除くときと同じく大文字と小文字を区別せずに比べます）。
 - アプリが URL の中のポートを読むところでは、ポートを書かずに変数を参照してください。たとえば `...:3306/db` ではなく `DATABASE_URL=mysql://user:pass@127.0.0.1:${FORWARD_DB_PORT}/db` とします。そうしないと、ワークツリーでホスト上から実行するコマンド（マイグレーションやテスト）がメインワークツリーのデータベースにつながります。`.env.example` とメインワークツリーの `.env` も同じようにしてください。新しいワークツリーの `.env` はそこからコピーされます。これはアプリの `.env` ローダーが `${NAME}` を展開する場合にだけ働きます。アプリが使うローダーを確かめてください。
+- 各ポート変数は、それを参照するどの行よりも**上**で定義し、`.env.example` とメインワークツリーの `.env` ではポート変数を先頭近くに並べてください。
+
+  ```dotenv
+  APP_PORT=8000
+  FORWARD_DB_PORT=3306
+  VITE_PORT=5173
+
+  DATABASE_URL=mysql://user:pass@127.0.0.1:${FORWARD_DB_PORT}/db
+  ```
+
+  こうすると `env` はその場で値を書き換えます。`.env` にまだないポート変数は末尾、つまりそれを参照する行より下に追加されます。変数を設定する行より上の参照は空の値に展開されます。docker compose は変数が設定されていないと警告しますが、アプリのローダーは何も言わないことがあります。すると URL にはポートがなくなり、クライアントは既定のポート（MySQL なら 3306）を使います。それは同じホストの別のプロジェクトのデータベースで、既定の認証情報も同じかもしれません。`env` と `up` は、書いた `.env` にそのような参照があると警告します（名前だけ。[`up`](#2-sail-worktree-up-args) を参照）。行はご自身で、`.env` とそのコピー元の両方で移してください。
 - `status` と `check` は、ワークツリーのポートを変えるのに `up` を勧めます。Sail を使わないプロジェクトでは、代わりに `env` を実行してください。
 - ワークツリーのポートを解放するには、そのワークツリーで `sail-worktree rm --registry-only` を実行するか（docker を実行しません）、ワークツリーを削除したあとで `prune` を実行します。`stop` は `vendor/bin/sail stop` を実行するので Sail が必要です。`docker compose stop` を使ってください。通常の `rm` は Sail を必要としません。`docker compose ... down -v --rmi local --remove-orphans` を自分で実行し、Sail のプロジェクトと同じ確認をして、ボリュームも削除します。
 

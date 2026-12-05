@@ -29,8 +29,8 @@ Commands: `init [--compose-only]`, `up [args...]`, `env`, `stop`, `rm [--registr
 | File | Role |
 |---|---|
 | `main.go` | Command dispatch (`run`, `helpRequested`: `-h`/`--help` of every command), usage text, `version`, `printErr`/`escapeControl` |
-| `cmd.go` | `init` (`--compose-only`), `up`, `env` (`cmdEnv`), `writePorts` (the steps `up` and `env` share), `stop`, `rm`, `rmRegistryOnly` (`rm --registry-only`; `heldRecord`, `release`), `parseRmArgs`, `parseYes`/`confirm` (the `-y` argument and prompt of `rm` and `prune`), `mainPorts`/`readMainEnv`/`portsFromEnv`/`mainEnvPorts` (a main worktree's ports), `mainRead`/`recordMainRead`, `upLock` (the lock `up` and `env` take, replaced by tests), `readCopySource` (the source of a new `.env`), `readOwnEnvExample` (the `.env` source in a bare layout), `nativeWindows`/`nativeWindowsError` (`up`, `env` and `stop` refused on native Windows), error messages (`overrideError`), `sailPath`, `cleanEnv`/`filterEnv`/`dropsEnv`/`droppedNames`, `runOutput`/`output` (read-only queries) |
-| `env.go` | `.env` parsing and writing (`Raw`, `Get`, `Set`, `portValue`, `duplicateKeys`), port variable detection, override keys, `checkOwnEnv`, `readEnv`/`readEnvIfRegular`/`readOwnEnv` (`readRegularEnv`, `parseEnvFile`, the 1 MiB limit), `writeFileNoFollow` |
+| `cmd.go` | `init` (`--compose-only`), `up`, `env` (`cmdEnv`), `writePorts` (the steps `up` and `env` share; `portRefWarning`), `stop`, `rm`, `rmRegistryOnly` (`rm --registry-only`; `heldRecord`, `release`), `parseRmArgs`, `parseYes`/`confirm` (the `-y` argument and prompt of `rm` and `prune`), `mainPorts`/`readMainEnv`/`portsFromEnv`/`mainEnvPorts` (a main worktree's ports), `mainRead`/`recordMainRead`, `upLock` (the lock `up` and `env` take, replaced by tests), `readCopySource` (the source of a new `.env`), `readOwnEnvExample` (the `.env` source in a bare layout), `nativeWindows`/`nativeWindowsError` (`up`, `env` and `stop` refused on native Windows), error messages (`overrideError`), `sailPath`, `cleanEnv`/`filterEnv`/`dropsEnv`/`droppedNames`, `runOutput`/`output` (read-only queries) |
+| `env.go` | `.env` parsing and writing (`Raw`, `Get`, `Set`, `portValue`, `duplicateKeys`, `refsAbove`), port variable detection, override keys, `checkOwnEnv`, `readEnv`/`readEnvIfRegular`/`readOwnEnv` (`readRegularEnv`, `parseEnvFile`, the 1 MiB limit), `writeFileNoFollow` |
 | `config.go` | `.sail-worktree.json` (project config, `validatePortVars`), `detectConfig`, `readSmallFile`/`readBounded`/`openRegular`, the port registry (`loadRegistry`, `maxRegistryFile`, `writeFileAtomic`, `validKey`/`windowsDriveKey`/`keyLinksOK`/`linksStayLocal`, `usableDir`, `MainRecord`, `recordMain`, `forgetWorktree`), `unsafeComposePath`, `composeInsideProject`, `Registry.migrate` (`aliasesOf`, `migrateAliases`), `replacedMain`/`markedBelow`/`projectMarkers` (main records a move left behind) |
 | `ports.go` | Port allocation, `portFree`, `loopbackBindBlocked` |
 | `git.go` | Worktree root and the cwd below it (`worktreeRootAndPrefix`, one `rev-parse` call), main worktree detection (real paths; `parseMainWorktree` flags a bare first entry), `runWorktreeList`/`usageRefused`/`errNoZ` (`git worktree list --porcelain -z`; when git before 2.36 refuses it, run once more without `-z` only with `allowLines`, for the repository the user runs in), `parseWorktreeRecords` (the parser `ps` shares, for both formats; paths come unquoted, so without `-z` a path with a newline is misread) |
@@ -412,6 +412,15 @@ These come from deliberate decisions; change them only on purpose and update the
     no `sailPath` (that refusal is `up`'s alone) and no `runSail`; it then prints the directory to run `docker compose`
     in. Its argument check comes before the native Windows refusal: it reads and writes nothing. Refusals that name
     the command come from `overrideError` (`upOverrideError` is `up`'s wording, which the tests use).
+  - After the write, `writePorts` warns (stderr, after the `SANCTUM_STATEFUL_DOMAINS` warning and before `env`'s
+    environment warning and `up`'s Sail) when the written `.env` refers to a port variable (`$NAME`, `${NAME...`) above
+    the first line of NAME, which `Set` made its only one (#169): compose and Sail see an empty value there, and `Set`
+    appends a variable `.env` lacked at the end. `refsAbove` skips comments, the key part of a line and a value that
+    starts with a single quote (as `portValue` reads it; no loader expands it), and reads line by line (the
+    `duplicateKeys` limit: a line of a multi-line value counts as one of its own; escapes such as `$$NAME` or `\$NAME` and an unquoted inline comment count, and a
+    reference after a leading single-quoted part, `'x'$NAME`, does not). Warning only: nothing written, no exit status changed, and only the
+    configured names through `cell`, never a value nor the referring key (on a continuation line of a multi-line value
+    the text before `=` is part of a value). It does not reorder `.env`.
   - `rm` passes only the one compose file to `-f`, so `compose.override.yaml` is not read (volumes defined only there
     are left behind). A broken link named `compose.yaml` is skipped by `findMarker`, so a `docker-compose.yml` next to
     it is used.

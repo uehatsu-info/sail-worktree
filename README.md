@@ -65,6 +65,7 @@ sail-worktree up -d
 - Nothing is written when `vendor/bin/sail` is missing. For a project that runs plain `docker compose` without Sail, use `env` instead (see [Projects without Sail](#projects-without-sail)).
 - On native Windows, `up` (and `env` and `stop`) refuses to run before it reads or writes anything; run sail-worktree inside WSL2 (see the [Notes](#notes)).
 - Each port variable gets a free port. The search starts at the default value + 1, leaving the default value to the main worktree.
+- A port variable is written on the line that already sets it in `.env`; one that `.env` does not set yet is appended at the end. A line that refers to a port variable (`${NAME}`, `$NAME`, `${NAME:-...}`) must come below the line that sets it: above it, docker compose and Sail see an empty value (or the reference's default), and other `.env` loaders do not see the value either. So list the port variables near the top of `.env.example` and the main worktree's `.env`, above every line that refers to them (see [Projects without Sail](#projects-without-sail)). When the written `.env` refers to a port variable above the line that sets it, `up` prints a warning to stderr before Sail runs, naming the variables only (never a value or the line). It changes nothing and does not change the exit status. `.env` is read line by line, as for the other checks: a reference in a single-quoted value is not counted (compose, bash and the usual loaders do not expand it), and a line inside a multi-line quoted value counts as a line of its own.
 - Ports already assigned to other worktrees and ports in use on the host are skipped.
 - `COMPOSE_PROJECT_NAME` is set, and the port in `APP_URL` is updated.
 - `SESSION_COOKIE` is set to `<COMPOSE_PROJECT_NAME>-session` (an existing value is overwritten). Cookies are shared across ports on `localhost`, so without a distinct name the logins of different worktrees interfere with each other.
@@ -107,7 +108,7 @@ cd ../myapp-feature-x
 sail-worktree env && docker compose up -d --wait
 ```
 
-- `env` takes no arguments. Everything the [`up`](#2-sail-worktree-up-args) section says up to the saved registry holds for it: it refuses what `up` refuses, in the same order (native Windows, the main worktree, the configuration, a linked `.env`, `COMPOSE_FILE`, `COMPOSE_ENV_FILES` and `SAIL_FILES` in `.env`, ...), copies a new `.env` from the same source, writes the same keys (the port variables, `COMPOSE_PROJECT_NAME`, `SESSION_COOKIE`, and `APP_URL` and `SANCTUM_STATEFUL_DOMAINS` under the same conditions) and records the main worktree's ports the same way. It does not need `vendor/bin/sail`. It prints the ports, then the project directory to run `docker compose` in.
+- `env` takes no arguments. Everything the [`up`](#2-sail-worktree-up-args) section says up to the saved registry holds for it: it refuses what `up` refuses, in the same order (native Windows, the main worktree, the configuration, a linked `.env`, `COMPOSE_FILE`, `COMPOSE_ENV_FILES` and `SAIL_FILES` in `.env`, ...), copies a new `.env` from the same source, writes the same keys (the port variables, `COMPOSE_PROJECT_NAME`, `SESSION_COOKIE`, and `APP_URL` and `SANCTUM_STATEFUL_DOMAINS` under the same conditions) and records the main worktree's ports the same way. It does not need `vendor/bin/sail`. It prints the ports, then the project directory to run `docker compose` in. It prints the same warning as `up` about a port variable referred to above the line that sets it (see the next bullets).
 - A project without `artisan` is found only through `.sail-worktree.json` (see [Project directory](#project-directory)). Run `sail-worktree init --compose-only` in the directory with the compose file to write it, then commit it, in the main worktree too: a new worktree's `.env` is copied from the main worktree only when its directory is a project. Detection has the [limits of `init`](#1-sail-worktree-init---compose-only-optional-in-a-laravel-project): add a port it misses by hand. For the compose file above it writes:
 
   ```json
@@ -124,6 +125,17 @@ sail-worktree env && docker compose up -d --wait
 - Run `docker compose` in the project directory, so that it finds the compose file and reads the `.env` that `env` wrote (the project name and the ports come from there). If `compose` names a file that docker compose does not find there by itself (another name, or a file in a subdirectory), give both: `docker compose --project-directory . -f docker/compose.yaml up -d --wait`.
 - Do not export the port variables, `COMPOSE_*` variables or `SAIL_FILES` in your shell: your own `docker compose` takes them over `.env` (sail-worktree removes them only for the Sail and docker commands it runs itself). `env` prints a warning to stderr when the environment has one, naming the variable but never its value (names are compared without regard to case, as when they are removed).
 - Where the app reads a port inside a URL, refer to the variable instead of writing the port, for example `DATABASE_URL=mysql://user:pass@127.0.0.1:${FORWARD_DB_PORT}/db` instead of `...:3306/db`. Otherwise a worktree's commands on the host (migrations, tests) reach the main worktree's database. Do the same in `.env.example` and in the main worktree's `.env`, because a new worktree's `.env` is copied from them. This works only where the app's `.env` loader expands `${NAME}`; check the one your app uses.
+- Define each port variable **above** every line that refers to it, and list the port variables near the top of `.env.example` and the main worktree's `.env`:
+
+  ```dotenv
+  APP_PORT=8000
+  FORWARD_DB_PORT=3306
+  VITE_PORT=5173
+
+  DATABASE_URL=mysql://user:pass@127.0.0.1:${FORWARD_DB_PORT}/db
+  ```
+
+  `env` then updates them in place. A port variable that `.env` does not set yet is appended at the end, below the lines that refer to it. A reference above the line that sets the variable is expanded to an empty value: docker compose warns that the variable is not set, and the app's loader may say nothing. The URL then has no port, and a client falls back to its default port (3306 for MySQL), which may be another project's database on the same host, with the same default credentials. `env` and `up` warn when the `.env` they wrote has such a reference (names only; see [`up`](#2-sail-worktree-up-args)); move the lines yourself, in `.env` and in the file it was copied from.
 - `status` and `check` suggest `up` to give a worktree other ports; in a project without Sail, run `env` instead.
 - To release a worktree's ports, run `sail-worktree rm --registry-only` in it (it runs no docker), or `prune` after removing the worktree. `stop` runs `vendor/bin/sail stop` and so needs Sail; use `docker compose stop`. Plain `rm` does not need Sail: it runs `docker compose ... down -v --rmi local --remove-orphans` itself, with the same checks as in a Sail project, and removes the volumes.
 
