@@ -236,8 +236,8 @@ func TestStatusInTheMainWorktree(t *testing.T) {
 	main, _ := statusSetup(t, "")
 	t.Chdir(main)
 	out, _, err := runStatus(t)
-	// stop runs in the main worktree too, so the line names only up and rm.
-	want := "this is the main worktree: up and rm do not run here; check records its ports"
+	// stop runs in the main worktree too, so the line names only up, env and rm.
+	want := "this is the main worktree: up, env and rm do not run here; check records its ports (up and env do too"
 	if err != nil || !strings.Contains(out, want) {
 		t.Errorf("err = %v\n%s", err, out)
 	}
@@ -606,13 +606,13 @@ func TestStatusHintsOnNativeWindows(t *testing.T) {
 	const note = "on native Windows this report uses this worktree's Windows path and the Windows registry"
 	release := func() string {
 		return "  - a worktree record that an older version's up wrote into the Windows registry is not released " +
-			"by up inside WSL2: run `sail-worktree rm --registry-only` here to release it (it runs no docker; " +
+			"by up or env inside WSL2: run `sail-worktree rm --registry-only` here to release it (it runs no docker; " +
 			"containers that version created are left, `docker compose ls -a` lists them)\n"
 	}
 	for _, windows := range []bool{false, true} {
-		hint := "run up\n"
+		hint := "run up (or env in a project without Sail)\n"
 		if windows {
-			hint = "run up and status inside WSL2\n"
+			hint = "run up (or env in a project without Sail) and status inside WSL2\n"
 		}
 		for _, c := range cases {
 			t.Run(fmt.Sprintf("%s windows=%v", c.name, windows), func(t *testing.T) {
@@ -645,9 +645,11 @@ func TestStatusHintsOnNativeWindows(t *testing.T) {
 			if err != nil {
 				t.Fatalf("err = %v\n%s", err, out)
 			}
-			want := "(Laravel's Dotenv the first); run up, which keeps only the first\n"
+			want := "(Laravel's Dotenv the first); run up (or env in a project without Sail); up and env keep only " +
+				"the first\n"
 			if windows {
-				want = "(Laravel's Dotenv the first); up keeps only the first (run up and status inside WSL2)\n"
+				want = "(Laravel's Dotenv the first); run up (or env in a project without Sail) and status inside WSL2; " +
+					"up and env keep only the first\n"
 			}
 			if !strings.Contains(out, want) || strings.Contains(out, note) != windows {
 				t.Errorf("output lacks %q or the note is wrong:\n%s", want, out)
@@ -711,7 +713,8 @@ func TestStatusWindowsRecordHintNeedsARecord(t *testing.T) {
 					t.Errorf("hint shown = %v, want %v:\n%s", strings.Contains(out, hint), want, out)
 				}
 				// The two Windows warnings stay together, the note first.
-				if want && !strings.Contains(out, "run up and status there\n  - a worktree record that") {
+				if want && !strings.Contains(out, "run up (or env in a project without Sail) and status there\n"+
+					"  - a worktree record that") {
 					t.Errorf("the hint does not follow the note:\n%s", out)
 				}
 				if after, err := os.ReadFile(mustRegistryPath(t)); err != nil || string(after) != string(before) {
@@ -719,5 +722,100 @@ func TestStatusWindowsRecordHintNeedsARecord(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// refLine refers to APP_PORT; refSecret is a value that must never be printed.
+const (
+	refSecret = "refsecretvalue"
+	refLine   = "APP_HOST_URL=http://localhost:${APP_PORT}/" + refSecret
+)
+
+// status warns, by name only, about a port variable that the worktree's .env refers to above the line that sets it
+// (#171); the warning does not change the exit status.
+func TestStatusWarnsAboutAReferenceAboveThePortLine(t *testing.T) {
+	_, wt := statusSetup(t, "")
+	editEnv(t, wt, func(l []string) []string { return append([]string{refLine}, l...) })
+	out, errOut, err := runStatus(t)
+	if err != nil {
+		t.Fatalf("the warning changed the exit status: %v\n%s", err, out)
+	}
+	want := "  - .env refers to APP_PORT above the line that sets it, where docker compose and Sail do not see its value"
+	if !strings.Contains(out, want) || !strings.Contains(out, ", also in the file this .env was copied from\n") {
+		t.Errorf("no warning %q in:\n%s", want, out)
+	}
+	if strings.Contains(out+errOut, refSecret) || strings.Contains(out+errOut, "APP_HOST_URL") {
+		t.Errorf("a value or the referring line was printed:\n%s", out+errOut)
+	}
+}
+
+func TestStatusDoesNotWarnAboutAReferenceBelowThePortLine(t *testing.T) {
+	statusSetup(t, refLine+"\n")
+	out, _, err := runStatus(t)
+	if err != nil || strings.Contains(out, "refers to") {
+		t.Errorf("err = %v, unexpected warning in:\n%s", err, out)
+	}
+}
+
+// Without a configuration there are no port variable names, so no reference is reported.
+func TestStatusDoesNotWarnAboutReferencesWithABrokenConfiguration(t *testing.T) {
+	main, wt := statusSetup(t, "")
+	editEnv(t, wt, func(l []string) []string { return append([]string{refLine}, l...) })
+	for _, dir := range []string{wt, main} {
+		writeFile(t, filepath.Join(dir, configName), "{")
+	}
+	writeFile(t, filepath.Join(main, ".env"), refLine+"\nAPP_PORT=80\n")
+	for _, c := range []struct{ dir, ran string }{{wt, "problems:\n  - configuration: "}, {main, "this is the main worktree"}} {
+		t.Chdir(c.dir)
+		out, _, _ := runStatus(t)
+		if !strings.Contains(out, c.ran) || strings.Contains(out, "refers to") {
+			t.Errorf("in %q, no %q or a reference was reported without a configuration:\n%s", c.dir, c.ran, out)
+		}
+	}
+}
+
+// In the main worktree, which up and env never write and every new worktree copies, status reads its .env (never
+// through a link) only for this warning (#171).
+func TestStatusInTheMainWorktreeWarnsAboutAReferenceAbove(t *testing.T) {
+	main, _ := statusSetup(t, "")
+	t.Chdir(main)
+	writeFile(t, filepath.Join(main, ".env"), refLine+"\nAPP_PORT=80\n")
+	out, errOut, err := runStatus(t)
+	if err != nil {
+		t.Fatalf("the warning changed the exit status: %v\n%s", err, out)
+	}
+	want := "  - .env refers to APP_PORT above the line that sets it, where docker compose and Sail do not see its " +
+		"value (they read an empty value or the reference's default), so a client may fall back to its default port, " +
+		"which may be another project's service; set it above every line that refers to it (up and env copy this .env " +
+		"into a new worktree)\n"
+	if !strings.Contains(out, "warnings:\n"+want) {
+		t.Errorf("no warning %q in:\n%s", want, out)
+	}
+	if strings.Contains(out+errOut, refSecret) || strings.Contains(out+errOut, "APP_HOST_URL") {
+		t.Errorf("a value or the referring line was printed:\n%s", out+errOut)
+	}
+}
+
+func TestStatusInTheMainWorktreeDoesNotWarnWhenOrderedOrLinked(t *testing.T) {
+	main, _ := statusSetup(t, "")
+	t.Chdir(main)
+	writeFile(t, filepath.Join(main, ".env"), "APP_PORT=80\n"+refLine+"\n")
+	out, _, err := runStatus(t)
+	if err != nil || strings.Contains(out, "warnings:") {
+		t.Errorf("err = %v, unexpected warning in:\n%s", err, out)
+	}
+	if err := os.Remove(filepath.Join(main, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err = runStatus(t)
+	if err != nil || strings.Contains(out, "warnings:") {
+		t.Errorf("without .env: err = %v, unexpected warning in:\n%s", err, out)
+	}
+	target := filepath.Join(t.TempDir(), "env")
+	writeFile(t, target, refLine+"\nAPP_PORT=80\n")
+	symlinkOrSkip(t, target, filepath.Join(main, ".env"))
+	out, errOut, err := runStatus(t)
+	if err != nil || strings.Contains(out, "refers to") || strings.Contains(out+errOut, refSecret) {
+		t.Errorf("the .env was read through a link (err = %v):\n%s", err, out+errOut)
 	}
 }

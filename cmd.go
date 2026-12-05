@@ -464,7 +464,11 @@ func writePorts(command string, requireSail bool) (*ctx, *Config, error) {
 }
 
 // portRefWarning is the warning about port variables that .env refers to above the line that sets them (#169).
-func portRefWarning(names []string) string {
+func portRefWarning(names []string) string { return refWarning(".env", names, false) }
+
+// refWarning is portRefWarning for the .env that subject names. A main worktree's .env is the copy source of a new
+// worktree's (#171), so its advice says that instead of pointing to a source.
+func refWarning(subject string, names []string, main bool) string {
 	quoted := make([]string, len(names))
 	for i, n := range names {
 		quoted[i] = cell(n)
@@ -473,10 +477,14 @@ func portRefWarning(names []string) string {
 	if len(names) > 1 {
 		line, its, them = "the lines that set them", "their", "them"
 	}
-	return fmt.Sprintf(".env refers to %s above %s, where docker compose and Sail do not see %s value "+
+	tail := ", also in the file this .env was copied from"
+	if main {
+		tail = " (up and env copy this .env into a new worktree)"
+	}
+	return fmt.Sprintf("%s refers to %s above %s, where docker compose and Sail do not see %s value "+
 		"(they read an empty value or the reference's default), so a client may fall back to its default port, which "+
-		"may be another project's service; set %s above every line that refers to %s, also in the file this .env was "+
-		"copied from", strings.Join(quoted, ", "), line, its, them, them)
+		"may be another project's service; set %s above every line that refers to %s%s", subject,
+		strings.Join(quoted, ", "), line, its, them, them, tail)
 }
 
 // mainPorts returns the ports that the main worktree's project directory dir uses for vars: the value in its .env
@@ -550,17 +558,14 @@ func hasOtherKeys(a, b map[string]int) bool {
 }
 
 // mainEnvPorts reads the ports of the main worktree's project directory dir for the variables of defaults
-// (portsFromEnv), and the variables its .env sets on more than one line. ok is false when its .env cannot be read.
-// The caller checks dir first.
-func mainEnvPorts(dir string, defaults map[string]int) (ports map[string]int, duplicates []string, ok bool) {
-	env, ok := readMainEnv(dir)
+// (portsFromEnv), and returns the .env it read (nil when there is none), so that check warns from the same read. ok is
+// false when its .env cannot be read. The caller checks dir first.
+func mainEnvPorts(dir string, defaults map[string]int) (ports map[string]int, env *envFile, ok bool) {
+	env, ok = readMainEnv(dir)
 	if !ok {
 		return nil, nil, false
 	}
-	if env != nil {
-		duplicates = env.duplicateKeys(slices.Collect(maps.Keys(defaults)))
-	}
-	return portsFromEnv(env, defaults), duplicates, true
+	return portsFromEnv(env, defaults), env, true
 }
 
 // readMainEnv reads the .env of a main worktree's project directory without following a link. env is nil when there
