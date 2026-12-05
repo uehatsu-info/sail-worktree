@@ -205,7 +205,7 @@ func sessionCookieName(proj string) string { return proj + "-session" }
 // runner runs an external command. Tests replace it.
 var runner = runCmdEnv
 
-// upLock takes the registry lock for up; tests replace it to act between the reads before it and the lock.
+// upLock takes the registry lock for up and env; tests replace it to act between the reads before it and the lock.
 var upLock = lockRegistry
 
 // nativeWindows is true on native Windows (not in WSL2, where the build is linux). Tests replace it.
@@ -242,15 +242,19 @@ func cmdEnv(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "run docker compose in %q\n", c.root)
 	// Nothing runs under cleanEnv here: the user's own docker compose takes these over .env. Names only, never values.
 	if names := droppedNames(os.Environ(), cfg.portVarNames()); len(names) > 0 {
 		for i, n := range names {
 			names[i] = cell(n)
 		}
+		pronoun := "it"
+		if len(names) > 1 {
+			pronoun = "them"
+		}
 		fmt.Fprintf(stderr, "warning: the environment sets %s, which docker compose takes over .env; "+
-			"unset them before running docker compose\n", strings.Join(names, ", "))
+			"unset %s before running docker compose\n", strings.Join(names, ", "), pronoun)
 	}
+	fmt.Fprintf(stdout, "run docker compose in %q\n", c.root)
 	return nil
 }
 

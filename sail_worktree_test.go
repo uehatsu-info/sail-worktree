@@ -2908,7 +2908,7 @@ func TestEnvWarnsAboutVariablesThatOverrideEnv(t *testing.T) {
 	w := errOut.String()
 	if !strings.HasPrefix(w, "warning: the environment sets ") || !strings.Contains(w, "COMPOSE_FILE") ||
 		!strings.Contains(strings.ToUpper(w), "APP_PORT") || strings.Contains(w, "DOCKER_HOST") ||
-		strings.Count(w, "\n") != 1 {
+		!strings.Contains(w, "; unset them before") || strings.Count(w, "\n") != 1 {
 		t.Errorf("warning = %q", w)
 	}
 	if strings.Contains(w+out.String(), "secret-") {
@@ -2918,6 +2918,24 @@ func TestEnvWarnsAboutVariablesThatOverrideEnv(t *testing.T) {
 		t.Fatal(err)
 	} else if v, _ := e.Get("APP_PORT"); v == "" || strings.Contains(v, "secret") {
 		t.Errorf("APP_PORT=%q", v)
+	}
+}
+
+// up runs Sail under cleanEnv, so the variables env warns about do not reach it and up does not warn.
+func TestUpDoesNotWarnAboutVariablesThatOverrideEnv(t *testing.T) {
+	main, wt := setupWorktreeRepo(t)
+	writeFile(t, filepath.Join(main, ".env"), "APP_NAME=x\n")
+	writeFakeSail(t, wt)
+	t.Setenv("COMPOSE_FILE", "x.yaml")
+	t.Setenv("APP_PORT", "1")
+	calls := captureRunner(t)
+	captureStdout(t)
+	errOut := captureStderr(t)
+	if err := cmdUp(nil); err != nil {
+		t.Fatal(err)
+	}
+	if errOut.Len() != 0 || len(*calls) != 1 {
+		t.Errorf("stderr = %q, calls = %v", errOut.String(), *calls)
 	}
 }
 
