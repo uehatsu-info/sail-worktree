@@ -455,7 +455,28 @@ func writePorts(command string, requireSail bool) (*ctx, *Config, error) {
 	if statefulWarning != "" {
 		fmt.Fprintf(stderr, "warning: %s\n", statefulWarning)
 	}
+	// Read from what was written, so a port variable appended by Set is seen at the end. Names only, never values:
+	// what comes before "=" on a line may be part of a multi-line value.
+	if refs := env.refsAbove(cfg.portVarNames()); len(refs) > 0 {
+		fmt.Fprintf(stderr, "warning: %s\n", portRefWarning(refs))
+	}
 	return c, cfg, nil
+}
+
+// portRefWarning is the warning about port variables that .env refers to above the line that sets them (#169).
+func portRefWarning(names []string) string {
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = cell(n)
+	}
+	line, its, them := "the line that sets it", "its", "it"
+	if len(names) > 1 {
+		line, its, them = "the lines that set them", "their", "them"
+	}
+	return fmt.Sprintf(".env refers to %s above %s, where docker compose and Sail do not see %s value "+
+		"(they read an empty value or the reference's default), so a client may fall back to its default port, which "+
+		"may be another project's service; set %s above every line that refers to %s, also in the file this .env was "+
+		"copied from", strings.Join(quoted, ", "), line, its, them, them)
 }
 
 // mainPorts returns the ports that the main worktree's project directory dir uses for vars: the value in its .env
