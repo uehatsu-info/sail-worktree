@@ -203,6 +203,53 @@ func (e *envFile) duplicateKeys(names []string) []string {
 	return out
 }
 
+// envRefRe matches a variable reference: $NAME, or ${NAME followed by "}" or an operator (${NAME:-x}, ${NAME-x}, ...).
+// The name is greedy, so $APP_PORTX is not APP_PORT.
+var envRefRe = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`)
+
+// refsAbove returns, in the order of names, the names that a line refers to above the first line of the name (the one
+// Set leaves), or anywhere when no line sets it: there compose and Sail's bash see an empty value or the default. Of
+// an assignment only the value is read, and none that starts with a single quote (as portValue reads it), which no
+// loader expands. Lines are read one by one, as in duplicateKeys; AGENTS.md lists what that and escapes miss or add.
+func (e *envFile) refsAbove(names []string) []string {
+	def := map[string]int{}
+	for _, n := range names {
+		def[n] = len(e.lines) // no line sets it: every reference is above
+	}
+	for i := len(e.lines) - 1; i >= 0; i-- {
+		if k, ok := keyOf(e.lines[i]); ok {
+			if _, want := def[k]; want {
+				def[k] = i
+			}
+		}
+	}
+	found := map[string]bool{}
+	for i, l := range e.lines {
+		if t := strings.TrimSpace(l); t == "" || t[0] == '#' {
+			continue
+		}
+		text := l
+		if _, ok := keyOf(l); ok {
+			_, text, _ = strings.Cut(l, "=")
+			if v := strings.TrimLeft(text, " \t"); v != "" && v[0] == '\'' {
+				continue
+			}
+		}
+		for _, m := range envRefRe.FindAllStringSubmatch(text, -1) {
+			if d, want := def[m[1]]; want && i < d {
+				found[m[1]] = true
+			}
+		}
+	}
+	var out []string
+	for _, n := range names {
+		if found[n] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 func (e *envFile) Get(key string) (string, bool) {
 	v, ok := e.Raw(key)
 	return strings.Trim(strings.TrimSpace(v), `"'`), ok

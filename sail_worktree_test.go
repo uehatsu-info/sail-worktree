@@ -2957,3 +2957,148 @@ func TestDroppedNames(t *testing.T) {
 		}
 	}
 }
+
+func TestRefsAbove(t *testing.T) {
+	names := []string{"APP_PORT", "DB_PORT"}
+	for _, tc := range []struct {
+		name, env string
+		want      []string
+	}{
+		{"braces above", "URL=http://h:${APP_PORT}/x\nAPP_PORT=81\nDB_PORT=3307\n", []string{"APP_PORT"}},
+		{"plain above", "URL=http://h:$APP_PORT/x\nAPP_PORT=81\n", []string{"APP_PORT"}},
+		{"default above", "URL=${DB_PORT:-3306}\nDB_PORT=3307\n", []string{"DB_PORT"}},
+		{"operators", "A=${APP_PORT-1}\nB=${DB_PORT:?x}\nAPP_PORT=81\nDB_PORT=3307\n", []string{"APP_PORT", "DB_PORT"}},
+		{"nested", "A=${OTHER:-${DB_PORT}}\nDB_PORT=3307\n", []string{"DB_PORT"}},
+		{"double-quoted", "A=\"h:${APP_PORT}\"\nAPP_PORT=81\n", []string{"APP_PORT"}},
+		{"export prefix", "export A=${APP_PORT}\nexport APP_PORT=81\n", []string{"APP_PORT"}},
+		{"order of names, once", "A=${DB_PORT}${APP_PORT}\nB=$DB_PORT\nAPP_PORT=81\nDB_PORT=3307\n",
+			[]string{"APP_PORT", "DB_PORT"}},
+		{"no line sets it", "A=${APP_PORT}\n", []string{"APP_PORT"}},
+		{"continuation line", "A=\"one\nsecret-part=${APP_PORT}\n\"\nAPP_PORT=81\n", []string{"APP_PORT"}},
+		{"crlf", "A=${APP_PORT}\r\nAPP_PORT=81\r\n", []string{"APP_PORT"}},
+		{"below", "APP_PORT=81\nA=${APP_PORT}\n", nil},
+		{"single-quoted", "A='h:${APP_PORT}'\nB= \t'$APP_PORT'\nAPP_PORT=81\n", nil},
+		{"single-quoted crlf", "A='${APP_PORT}'\r\nAPP_PORT=81\r\n", nil},
+		{"other variable", "A=${OTHER}:$APP_PORTX:${APP_PORT_2}\nAPP_PORT=81\n", nil},
+		{"case differs", "A=${app_port}\nAPP_PORT=81\n", nil},
+		{"comment line", "# A=${APP_PORT}\n  #${DB_PORT}\nAPP_PORT=81\nDB_PORT=3307\n", nil},
+		{"key part", "${APP_PORT}=x\nAPP_PORT=81\n", nil},
+		{"port lines Set wrote", "APP_PORT=81\nDB_PORT=3307\n", nil},
+	} {
+		e, err := parseEnv(strings.NewReader(tc.env))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := e.refsAbove(names); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: refsAbove = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestPortRefWarningNamesOnly(t *testing.T) {
+	one := portRefWarning([]string{"APP_PORT"})
+	if !strings.HasPrefix(one, ".env refers to APP_PORT above the line that sets it, ") ||
+		!strings.Contains(one, "set it above every line that refers to it,") {
+		t.Errorf("one name: %q", one)
+	}
+	two := portRefWarning([]string{"APP_PORT", "DB_PORT"})
+	if !strings.HasPrefix(two, ".env refers to APP_PORT, DB_PORT above the lines that set them, ") ||
+		!strings.Contains(two, "set them above every line that refers to them,") {
+		t.Errorf("two names: %q", two)
+	}
+	if got := portRefWarning([]string{"A\u0007B"}); !strings.HasPrefix(got, ".env refers to A\\aB ") {
+		t.Errorf("a control character is not escaped: %q", got)
+	}
+}
+
+// env and up warn about a port variable that .env refers to above the line that sets it, naming the variable only,
+// and change nothing else (#169).
+func TestEnvWarnsAboutPortReferencesAboveTheirDefinition(t *testing.T) {
+	warning := "warning: " + portRefWarning([]string{"APP_PORT"}) + "\n"
+	for _, tc := range []struct {
+		name, mainEnv string
+		warns         bool
+	}{
+		{"above", "DB_URL=mysql://u:secret@127.0.0.1:${APP_PORT}/db\nAPP_PORT=80\n", true},
+		{"appended", "DB_URL=mysql://u:secret@127.0.0.1:${APP_PORT}/db\n", true},
+		{"continuation line", "KEY=\"one\nsecret-part=${APP_PORT}\n\"\nAPP_PORT=80\n", true},
+		{"below", "APP_PORT=80\nDB_URL=mysql://u:secret@127.0.0.1:${APP_PORT}/db\n", false},
+		{"single-quoted", "DB_URL='mysql://u:secret@127.0.0.1:${APP_PORT}/db'\nAPP_PORT=80\n", false},
+		{"other variable", "DB_URL=mysql://u:secret@127.0.0.1:${DB_PORT}/db\nAPP_PORT=80\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			main, wt := setupWorktreeRepo(t)
+			writeFile(t, filepath.Join(main, ".env"), tc.mainEnv)
+			clearDroppedEnv(t, "APP_PORT")
+			captureRunner(t)
+			out := captureStdout(t)
+			errOut := captureStderr(t)
+			if err := cmdEnv(nil); err != nil {
+				t.Fatalf("env failed: %v", err)
+			}
+			got, err := readEnv(filepath.Join(wt, ".env"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			port, _ := got.Get("APP_PORT")
+			// The written .env is the source with up's keys set, nothing else.
+			want, err := parseEnv(strings.NewReader(tc.mainEnv))
+			if err != nil {
+				t.Fatal(err)
+			}
+			proj := projectName(main, wt, wt)
+			want.Set("APP_PORT", port)
+			want.Set("COMPOSE_PROJECT_NAME", proj)
+			want.Set("SESSION_COOKIE", sessionCookieName(proj))
+			if !slices.Equal(got.lines, want.lines) {
+				t.Errorf(".env = %q, want %q", got.lines, want.lines)
+			}
+			wantOut := "created .env (copied from the main worktree)\n  APP_PORT=" + port + "\n" +
+				fmt.Sprintf("run docker compose in %q\n", wt)
+			if out.String() != wantOut {
+				t.Errorf("stdout = %q, want %q", out.String(), wantOut)
+			}
+			wantErr := ""
+			if tc.warns {
+				wantErr = warning
+			}
+			if errOut.String() != wantErr {
+				t.Errorf("stderr = %q, want %q", errOut.String(), wantErr)
+			}
+		})
+	}
+}
+
+func TestUpWarnsAboutPortReferencesAboveTheirDefinition(t *testing.T) {
+	_, out, errOut := upWithMainEnv(t, "DB_URL=mysql://u:secret@127.0.0.1:${APP_PORT}/db\nAPP_PORT=80\n")
+	if want := "warning: " + portRefWarning([]string{"APP_PORT"}) + "\n"; errOut.String() != want {
+		t.Errorf("stderr = %q, want %q", errOut.String(), want)
+	}
+	if strings.Contains(out.String(), "warning") {
+		t.Errorf("stdout = %q", out.String())
+	}
+	_, _, errOut = upWithMainEnv(t, "APP_PORT=80\nDB_URL=mysql://u:secret@127.0.0.1:${APP_PORT}/db\n")
+	if errOut.Len() != 0 {
+		t.Errorf("a reference below its definition: stderr = %q", errOut.String())
+	}
+}
+
+// The order of env's warnings stays: SANCTUM_STATEFUL_DOMAINS, then port references, then the environment.
+func TestEnvWarningOrder(t *testing.T) {
+	main, _ := setupWorktreeRepo(t)
+	writeFile(t, filepath.Join(main, ".env"), "APP_URL=http://store.test\n"+sanctumKey+"=${APP_HOST},localhost\n"+
+		"DB_URL=x:${APP_PORT}\nAPP_PORT=80\n")
+	clearDroppedEnv(t, "APP_PORT")
+	t.Setenv("APP_PORT", "9999")
+	captureRunner(t)
+	captureStdout(t)
+	errOut := captureStderr(t)
+	if err := cmdEnv(nil); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(errOut.String(), "\n"), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], sanctumKey) ||
+		lines[1] != "warning: "+portRefWarning([]string{"APP_PORT"}) || !strings.Contains(lines[2], "the environment sets APP_PORT") {
+		t.Errorf("stderr = %q", errOut.String())
+	}
+}
