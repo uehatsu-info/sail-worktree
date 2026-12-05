@@ -183,7 +183,8 @@ These come from deliberate decisions; change them only on purpose and update the
   multi-line limit of the `check` bullet applies), and so is one that it refers to above the line that sets it
   (`statusRefs`, through `refsAbove` and `refWarning`, the wording of `up`'s warning; the same rules). In the main
   worktree, whose `.env` every new worktree copies, that is the only thing `status` reads `.env` for (`statusMainEnv`,
-  through `readMainEnv`, so a symbolic link or a non-regular file is passed over in silence; #171). A recorded
+  through `readMainEnv`, so a symbolic link, a non-regular file or one larger than 1 MiB is passed over in silence;
+  #171). A recorded
   value that fails `validPort` holds no port, as in `check` and `ports`: `otherHolders` ignores it and `ps` marks it
   `(invalid)` in its `PORTS` column (`psPortsCell`; `--json` and `check`'s `portsCell` keep the value as it is).
 - **`check` writes only the registry.** It records the current repository's main worktree, if it runs in its project
