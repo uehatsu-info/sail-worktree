@@ -176,7 +176,8 @@ These come from deliberate decisions; change them only on purpose and update the
   `upOverrideKeys`, `projectName` and `addStatefulDomain` (on a copy of `.env`) instead of re-implementing them, prints
   only an allow-list of facts (never other `.env` values, and not even an invalid port value, because a port variable
   name may be any key; `APP_URL` without credentials, query and fragment), never reads a symlinked `.env`, and exits 1
-  after the report when it found a problem (warnings do not). A port variable that the worktree's `.env` sets on more
+  after the report when it found a problem (warnings do not). Its hints (`upHint`) and `check`'s `suggestion` name `env`
+  next to `up`, without looking for `vendor/bin/sail` (a Sail worktree before `composer install` has none; #167). A port variable that the worktree's `.env` sets on more
   than one line is a warning (`statusDuplicates`, through `duplicateKeys`; the name, never a value; none when the
   configuration is broken, as there are no names then; the multi-line limit of the `check` bullet applies). A recorded
   value that fails `validPort` holds no port, as in `check` and `ports`: `otherHolders` ignores it and `ps` marks it
@@ -497,7 +498,7 @@ These come from deliberate decisions; change them only on purpose and update the
   `bin/sail` exits at its `uname` check in Git Bash, MSYS2 or Cygwin before it sources `.env` (Sail supports Windows
   only through WSL2, where the build is linux). `up` used to write `.env` and the registry before that failure. `rm`
   runs docker directly and the other commands run no Sail, so they still run on Windows (#132). There `status` and
-  `check` word their hints to run `up` for WSL2 (`upHint`, `suggestion`), and `status` warns once in a linked worktree
+  `check` word their hints to run `up` (or `env`) for WSL2 (`upHint`, `suggestion`), and `status` warns once in a linked worktree
   that WSL2 sees it under another path (so another project name) and has another registry, so a Windows report does not
   show what `up` did there (#136). `up` there does not release a worktree record that an older version's `up` wrote
   into the Windows registry, so on native Windows `suggestion` (naming the worktree, as `check` runs anywhere) and a

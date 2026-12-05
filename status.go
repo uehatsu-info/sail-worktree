@@ -84,13 +84,13 @@ func cmdStatus(args []string) error {
 		r.line("main worktree:     %q", c.mainTop)
 	}
 	if c.isMain() {
-		r.line("this is the main worktree: up and rm do not run here; check records its ports (up does too, in a worktree)")
+		r.line("this is the main worktree: up, env and rm do not run here; check records its ports (up and env do too, in a worktree)")
 		return nil
 	}
 	if nativeWindows {
 		r.warn("on native Windows this report uses this worktree's Windows path and the Windows registry; WSL2 sees " +
 			"the worktree under another path, so another compose project name, and has a registry of its own: run up " +
-			"and status there")
+			"(or env in a project without Sail) and status there")
 	}
 	hintAt := len(r.warnings) // the record hint, which needs the registry, goes right after the note
 	proj := c.projectName()
@@ -147,7 +147,7 @@ func windowsRecordHint(c *ctx, r *report, reg *Registry, at int) {
 		return
 	}
 	r.warnings = slices.Insert(r.warnings, at, "a worktree record that an older version's up wrote into the "+
-		"Windows registry is not released by up inside WSL2: run `sail-worktree rm --registry-only` here to release "+
+		"Windows registry is not released by up or env inside WSL2: run `sail-worktree rm --registry-only` here to release "+
 		"it (it runs no docker; containers that version created are left, `docker compose ls -a` lists them)")
 }
 
@@ -196,7 +196,7 @@ func statusEnv(c *ctx, r *report) *envFile {
 		return nil
 	}
 	if k, ok := env.overrideKey(upOverrideKeys); ok {
-		r.problem(".env has %s, which up refuses (compose would not read the ports and project name up writes)", k)
+		r.problem(".env has %s, which up and env refuse (compose would not read the ports and project name up writes)", k)
 	}
 	return env
 }
@@ -266,7 +266,7 @@ func statusPorts(c *ctx, r *report, env *envFile, vars []PortVar, state string) 
 }
 
 // statusDuplicates warns about port variables that .env sets on more than one line: status shows the first line, but
-// Sail and compose use the last, so the port shown may not be the one in use. up collapses them to the first line.
+// Sail and compose use the last, so the port shown may not be the one in use. up and env collapse them to the first line.
 // The values are not shown (a port variable name may be any key).
 func statusDuplicates(r *report, env *envFile, vars []PortVar) {
 	names := make([]string, 0, len(vars))
@@ -274,22 +274,21 @@ func statusDuplicates(r *report, env *envFile, vars []PortVar) {
 		names = append(names, v.Name)
 	}
 	for _, name := range env.duplicateKeys(names) {
-		fix := "run up, which keeps only the first"
-		if nativeWindows {
-			fix = "up keeps only the first (" + upHint() + ")"
-		}
+		fix := upHint() + "; both keep only the first"
 		r.warn("%s is set on more than one line in .env; status shows the first line, but Sail and compose use the "+
 			"last (Laravel's Dotenv the first); %s", cell(name), fix)
 	}
 }
 
-// upHint is the advice to run up. On native Windows up is refused (nativeWindowsError), and inside WSL2 the worktree
-// has another path, so another project name, and another registry: what up fixes there only status there shows.
+// upHint is the advice to run up, or env in a project without Sail (#167). It does not look for vendor/bin/sail: a
+// Sail worktree before composer install has none. On native Windows both are refused (nativeWindowsError), and inside
+// WSL2 the worktree has another path, so another project name, and another registry: what they fix there only status
+// there shows.
 func upHint() string {
 	if nativeWindows {
-		return "run up and status inside WSL2"
+		return "run up (or env in a project without Sail) and status inside WSL2"
 	}
-	return "run up"
+	return "run up (or env in a project without Sail)"
 }
 
 // parsePort reads a port number from an .env value.

@@ -349,8 +349,9 @@ func isDir(p string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// suggestion tells how to move h off its port. A worktree is moved by up (the other holder's port counts as used); a
-// main worktree's .env is never written by this tool, so a free port is proposed. reserved gains the proposed port.
+// suggestion tells how to move h off its port. A worktree is moved by up, or env without Sail (the other holder's port
+// counts as used); a main worktree's .env is never written by this tool, so a free port is proposed. reserved gains
+// the proposed port.
 func suggestion(h holder, reserved map[int]bool) string {
 	if !h.main {
 		// On native Windows up is refused, so the record was written by an older version's up, and up inside WSL2
@@ -358,11 +359,12 @@ func suggestion(h holder, reserved map[int]bool) string {
 		// name .env holds, without docker (#149).
 		if nativeWindows {
 			return fmt.Sprintf("in %q on Windows, run `sail-worktree rm --registry-only` (it releases only this record, "+
-				"which an older version's up wrote here and up inside WSL2 does not release; containers that version "+
-				"created are left, `docker compose ls -a` lists them); then run `sail-worktree up` in it inside WSL2 and "+
-				"run check there (WSL2 has a registry of its own)", h.dir)
+				"which an older version's up wrote here and up and env inside WSL2 do not release; containers that version "+
+				"created are left, `docker compose ls -a` lists them); then run `sail-worktree up` (or `sail-worktree env` "+
+				"in a project without Sail) in it inside WSL2 and run check there (WSL2 has a registry of its own)", h.dir)
 		}
-		return fmt.Sprintf("run `sail-worktree up` in %q (it assigns another port)", h.dir)
+		return fmt.Sprintf("run `sail-worktree up` (or `sail-worktree env` in a project without Sail) in %q (it assigns "+
+			"another port)", h.dir)
 	}
 	got, err := allocatePorts([]PortVar{{Name: h.name, Default: h.port}}, nil, reserved, probePort)
 	if err != nil {

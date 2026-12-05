@@ -236,8 +236,8 @@ func TestStatusInTheMainWorktree(t *testing.T) {
 	main, _ := statusSetup(t, "")
 	t.Chdir(main)
 	out, _, err := runStatus(t)
-	// stop runs in the main worktree too, so the line names only up and rm.
-	want := "this is the main worktree: up and rm do not run here; check records its ports"
+	// stop runs in the main worktree too, so the line names only up, env and rm.
+	want := "this is the main worktree: up, env and rm do not run here; check records its ports (up and env do too"
 	if err != nil || !strings.Contains(out, want) {
 		t.Errorf("err = %v\n%s", err, out)
 	}
@@ -606,13 +606,13 @@ func TestStatusHintsOnNativeWindows(t *testing.T) {
 	const note = "on native Windows this report uses this worktree's Windows path and the Windows registry"
 	release := func() string {
 		return "  - a worktree record that an older version's up wrote into the Windows registry is not released " +
-			"by up inside WSL2: run `sail-worktree rm --registry-only` here to release it (it runs no docker; " +
+			"by up or env inside WSL2: run `sail-worktree rm --registry-only` here to release it (it runs no docker; " +
 			"containers that version created are left, `docker compose ls -a` lists them)\n"
 	}
 	for _, windows := range []bool{false, true} {
-		hint := "run up\n"
+		hint := "run up (or env in a project without Sail)\n"
 		if windows {
-			hint = "run up and status inside WSL2\n"
+			hint = "run up (or env in a project without Sail) and status inside WSL2\n"
 		}
 		for _, c := range cases {
 			t.Run(fmt.Sprintf("%s windows=%v", c.name, windows), func(t *testing.T) {
@@ -645,9 +645,10 @@ func TestStatusHintsOnNativeWindows(t *testing.T) {
 			if err != nil {
 				t.Fatalf("err = %v\n%s", err, out)
 			}
-			want := "(Laravel's Dotenv the first); run up, which keeps only the first\n"
+			want := "(Laravel's Dotenv the first); run up (or env in a project without Sail); both keep only the first\n"
 			if windows {
-				want = "(Laravel's Dotenv the first); up keeps only the first (run up and status inside WSL2)\n"
+				want = "(Laravel's Dotenv the first); run up (or env in a project without Sail) and status inside WSL2; " +
+					"both keep only the first\n"
 			}
 			if !strings.Contains(out, want) || strings.Contains(out, note) != windows {
 				t.Errorf("output lacks %q or the note is wrong:\n%s", want, out)
@@ -711,7 +712,7 @@ func TestStatusWindowsRecordHintNeedsARecord(t *testing.T) {
 					t.Errorf("hint shown = %v, want %v:\n%s", strings.Contains(out, hint), want, out)
 				}
 				// The two Windows warnings stay together, the note first.
-				if want && !strings.Contains(out, "run up and status there\n  - a worktree record that") {
+				if want && !strings.Contains(out, "run up (or env in a project without Sail) and status there\n  - a worktree record that") {
 					t.Errorf("the hint does not follow the note:\n%s", out)
 				}
 				if after, err := os.ReadFile(mustRegistryPath(t)); err != nil || string(after) != string(before) {

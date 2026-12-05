@@ -214,7 +214,8 @@ func TestCheckTellsAWorktreeToRunUp(t *testing.T) {
 	for _, want := range []string{
 		fmt.Sprintf("keeps it: main worktree %q APP_PORT", main),
 		fmt.Sprintf("worktree %q APP_PORT (of %q)", wt, main),
-		fmt.Sprintf("fix: run `sail-worktree up` in %q (it assigns another port)", wt),
+		fmt.Sprintf("fix: run `sail-worktree up` (or `sail-worktree env` in a project without Sail) in %q (it assigns "+
+			"another port)", wt),
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
@@ -306,7 +307,7 @@ func TestCheckRefreshesOtherMainsSoUpAvoidsTheirNewPorts(t *testing.T) {
 		Mains:     map[string]MainRecord{other: mainRec(80)},
 	})
 	out, err := runCheck(t)
-	if err == nil || !strings.Contains(out, fmt.Sprintf("fix: run `sail-worktree up` in %q", wt)) {
+	if err == nil || !strings.Contains(out, fmt.Sprintf("fix: run `sail-worktree up` (or `sail-worktree env` in a project without Sail) in %q", wt)) {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
 	// The suggestion works: up now sees 8081 as used.
@@ -771,9 +772,10 @@ func TestCheckTellsAWorktreeToRunUpInsideWSL2(t *testing.T) {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
 	want := fmt.Sprintf("fix: in %q on Windows, run `sail-worktree rm --registry-only` (it releases only this "+
-		"record, which an older version's up wrote here and up inside WSL2 does not release; containers that version "+
-		"created are left, `docker compose ls -a` lists them); then run `sail-worktree up` in it inside WSL2 and run "+
-		"check there (WSL2 has a registry of its own)", wt)
+		"record, which an older version's up wrote here and up and env inside WSL2 do not release; containers that "+
+		"version created are left, `docker compose ls -a` lists them); then run `sail-worktree up` (or "+
+		"`sail-worktree env` in a project without Sail) in it inside WSL2 and run check there (WSL2 has a registry "+
+		"of its own)", wt)
 	if !strings.Contains(out, want) {
 		t.Errorf("missing %q in:\n%s", want, out)
 	}
