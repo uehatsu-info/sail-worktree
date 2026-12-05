@@ -1008,7 +1008,7 @@ func TestInitComposeOnlyInAProjectDirectory(t *testing.T) {
 	if c := readConfigAt(t, top); c.Compose != "docker/compose.dev.yml" || len(c.PortVars) != 3 {
 		t.Errorf("config = %+v", c)
 	}
-	if s := out(); !strings.Contains(s, "updated ") || !strings.Contains(s, "go back to detection") {
+	if s := out(); !strings.Contains(s, "updated ") || !strings.Contains(s, "without it, this directory is not a project") {
 		t.Errorf("stdout = %q", s)
 	}
 }
@@ -1042,7 +1042,7 @@ func TestInitComposeOnlyWhereTheCwdIs(t *testing.T) {
 
 	top = initRepo(t, map[string]string{"vendor/acme/compose.yaml": sampleCompose}, "vendor/acme")
 	err := cmdInit([]string{"--compose-only"})
-	if want := fmt.Sprintf("%q is below vendor or node_modules, which never hold the project", filepath.Join(top, "vendor", "acme")); err == nil || err.Error() != want {
+	if want := fmt.Sprintf("%q is or is below vendor or node_modules, which never hold the project", filepath.Join(top, "vendor", "acme")); err == nil || err.Error() != want {
 		t.Errorf("error = %v, want %s", err, want)
 	}
 	if _, err := os.Stat(filepath.Join(top, "vendor", "acme", configName)); !os.IsNotExist(err) {

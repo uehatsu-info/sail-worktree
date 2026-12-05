@@ -148,7 +148,7 @@ func findProjectHere(wtTop, prefix string, match matcher) (string, *candidate, e
 	}
 	here := strings.TrimSuffix(prefix, "/")
 	if len(cands) == 0 || cands[0].rel != here {
-		return "", nil, fmt.Errorf("%q is below vendor or node_modules, which never hold the project", filepath.Join(wtTop, filepath.FromSlash(here)))
+		return "", nil, fmt.Errorf("%q is or is below vendor or node_modules, which never hold the project", filepath.Join(wtTop, filepath.FromSlash(here)))
 	}
 	c := cands[0]
 	name, ok, err := match(c.dir)

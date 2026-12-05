@@ -15,8 +15,8 @@ const usage = `sail-worktree - assign non-conflicting ports to Laravel Sail proj
 Usage:
   sail-worktree init [--compose-only]
                                 write .sail-worktree.json to pin the detected compose file and port variables
-                                (optional in a Laravel project; --compose-only: in the current directory, which needs
-                                only a compose file, for a project without artisan)
+                                (optional in a Laravel project; --compose-only: write it in the current directory,
+                                which needs only a compose file, for a project without artisan)
   sail-worktree up [args...]    create or update .env, then run sail up (e.g. up -d)
   sail-worktree env             create or update .env as up does, without Sail (then run docker compose yourself)
   sail-worktree stop            run sail stop
@@ -38,8 +38,8 @@ Usage:
                                 (writes only the registry; containers, networks and volumes are not touched)
   sail-worktree version         print the version (the tag for go install ...@vX.Y.Z; (devel) or a pseudo-version for a local build)
 
-Run the commands in your project's directory (the one with .sail-worktree.json, or a Laravel project's with artisan
-and the compose file) or below it.
+Run the commands in your project's directory (the one with .sail-worktree.json or, for a Laravel project, the one
+with artisan and the compose file) or below it.
 The project may be in a subdirectory of the repository. ps, ports, check and prune work anywhere inside the
 repository; check, prune, ps --all and ports --all also work outside a repository. check records the main
 worktree only when run in the project directory or below it. On Windows, up, env and stop run only inside WSL2 (the

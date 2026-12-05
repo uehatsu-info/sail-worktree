@@ -90,8 +90,9 @@ func cmdInit(args []string) error {
 	} else {
 		fmt.Printf("created %q\n", path)
 	}
-	if newProject {
-		// Without artisan there is nothing to detect: the file is what makes this directory a project.
+	if _, laravel, err := isLaravelProject(root); err != nil || !laravel {
+		// Without artisan the other commands find this directory only through the file, so deleting it does not go
+		// back to detection.
 		fmt.Println("commit it to share it with all worktrees; without it, this directory is not a project")
 	} else {
 		fmt.Println("commit it to share it with all worktrees, or delete it to go back to detection")
