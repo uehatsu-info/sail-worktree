@@ -780,3 +780,55 @@ func TestCheckTellsAWorktreeToRunUpInsideWSL2(t *testing.T) {
 		t.Errorf("missing %q in:\n%s", want, out)
 	}
 }
+
+// refWarningOf is the start of the warning check gives for a port variable referred to above its line in a main's .env.
+func refWarningOf(dir, name string) string {
+	return fmt.Sprintf("the .env of main worktree %q refers to %s above the line that sets it", dir, name)
+}
+
+// check warns about a recorded main's .env that refers to a port variable above the line that sets it (#171), from the
+// read readMains makes, naming the main and the variable only; the exit status does not change.
+func TestCheckWarnsAboutAReferenceAboveAMainPortLine(t *testing.T) {
+	isolatedRegistry(t)
+	m := projectTempDir(t)
+	writeFile(t, filepath.Join(m, ".env"), "APP_HOST_URL=http://localhost:${APP_PORT}/refsecret\nAPP_PORT=8091\n")
+	saveRegistry(t, &Registry{Mains: map[string]MainRecord{m: mainRec(80)}})
+	out, err := runCheck(t)
+	if err != nil {
+		t.Fatalf("the warning changed the exit status: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, refWarningOf(m, "APP_PORT")) ||
+		!strings.Contains(out, "set it above every line that refers to it (up and env copy this .env into a new worktree)") {
+		t.Errorf("no warning about APP_PORT in:\n%s", out)
+	}
+	rest := strings.ReplaceAll(out, strconv.Quote(m), "")
+	if strings.Contains(rest, "8091") || strings.Contains(rest, "refsecret") || strings.Contains(rest, "APP_HOST_URL") {
+		t.Errorf("a value or the referring line was printed:\n%s", out)
+	}
+}
+
+func TestCheckDoesNotWarnAboutAReferenceBelowAMainPortLine(t *testing.T) {
+	isolatedRegistry(t)
+	m := projectTempDir(t)
+	writeFile(t, filepath.Join(m, ".env"), "APP_PORT=8091\nAPP_HOST_URL=http://localhost:${APP_PORT}\n")
+	saveRegistry(t, &Registry{Mains: map[string]MainRecord{m: mainRec(80)}})
+	out, err := runCheck(t)
+	if err != nil || strings.Contains(out, "refers to") {
+		t.Errorf("err = %v, unexpected warning in:\n%s", err, out)
+	}
+}
+
+// The warning comes from the read before the lock, so a run that cannot take the lock still gives it.
+func TestCheckWarnsAboutAReferenceWithoutTheLock(t *testing.T) {
+	isolatedRegistry(t)
+	fastLock(t, 50*time.Millisecond, time.Hour)
+	captureStderr(t) // the lock wait message
+	m := projectTempDir(t)
+	writeFile(t, filepath.Join(m, ".env"), "APP_HOST_URL=${APP_PORT}\nAPP_PORT=8090\n")
+	saveRegistry(t, &Registry{Mains: map[string]MainRecord{m: mainRec(80)}})
+	plantLock(t, 0)
+	out, err := runCheck(t)
+	if err != nil || !strings.Contains(out, refWarningOf(m, "APP_PORT")) {
+		t.Errorf("err = %v, no warning in:\n%s", err, out)
+	}
+}

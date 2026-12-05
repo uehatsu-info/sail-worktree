@@ -29,14 +29,14 @@ Commands: `init [--compose-only]`, `up [args...]`, `env`, `stop`, `rm [--registr
 | File | Role |
 |---|---|
 | `main.go` | Command dispatch (`run`, `helpRequested`: `-h`/`--help` of every command), usage text, `version`, `printErr`/`escapeControl` |
-| `cmd.go` | `init` (`--compose-only`), `up`, `env` (`cmdEnv`), `writePorts` (the steps `up` and `env` share; `portRefWarning`), `stop`, `rm`, `rmRegistryOnly` (`rm --registry-only`; `heldRecord`, `release`), `parseRmArgs`, `parseYes`/`confirm` (the `-y` argument and prompt of `rm` and `prune`), `mainPorts`/`readMainEnv`/`portsFromEnv`/`mainEnvPorts` (a main worktree's ports), `mainRead`/`recordMainRead`, `upLock` (the lock `up` and `env` take, replaced by tests), `readCopySource` (the source of a new `.env`), `readOwnEnvExample` (the `.env` source in a bare layout), `nativeWindows`/`nativeWindowsError` (`up`, `env` and `stop` refused on native Windows), error messages (`overrideError`), `sailPath`, `cleanEnv`/`filterEnv`/`dropsEnv`/`droppedNames`, `runOutput`/`output` (read-only queries) |
+| `cmd.go` | `init` (`--compose-only`), `up`, `env` (`cmdEnv`), `writePorts` (the steps `up` and `env` share; `portRefWarning`/`refWarning`, shared with `status` and `check`), `stop`, `rm`, `rmRegistryOnly` (`rm --registry-only`; `heldRecord`, `release`), `parseRmArgs`, `parseYes`/`confirm` (the `-y` argument and prompt of `rm` and `prune`), `mainPorts`/`readMainEnv`/`portsFromEnv`/`mainEnvPorts` (a main worktree's ports), `mainRead`/`recordMainRead`, `upLock` (the lock `up` and `env` take, replaced by tests), `readCopySource` (the source of a new `.env`), `readOwnEnvExample` (the `.env` source in a bare layout), `nativeWindows`/`nativeWindowsError` (`up`, `env` and `stop` refused on native Windows), error messages (`overrideError`), `sailPath`, `cleanEnv`/`filterEnv`/`dropsEnv`/`droppedNames`, `runOutput`/`output` (read-only queries) |
 | `env.go` | `.env` parsing and writing (`Raw`, `Get`, `Set`, `portValue`, `duplicateKeys`, `refsAbove`), port variable detection, override keys, `checkOwnEnv`, `readEnv`/`readEnvIfRegular`/`readOwnEnv` (`readRegularEnv`, `parseEnvFile`, the 1 MiB limit), `writeFileNoFollow` |
 | `config.go` | `.sail-worktree.json` (project config, `validatePortVars`), `detectConfig`, `readSmallFile`/`readBounded`/`openRegular`, the port registry (`loadRegistry`, `maxRegistryFile`, `writeFileAtomic`, `validKey`/`windowsDriveKey`/`keyLinksOK`/`linksStayLocal`, `usableDir`, `MainRecord`, `recordMain`, `forgetWorktree`), `unsafeComposePath`, `composeInsideProject`, `Registry.migrate` (`aliasesOf`, `migrateAliases`), `replacedMain`/`markedBelow`/`projectMarkers` (main records a move left behind) |
 | `ports.go` | Port allocation, `portFree`, `loopbackBindBlocked` |
 | `git.go` | Worktree root and the cwd below it (`worktreeRootAndPrefix`, one `rev-parse` call), main worktree detection (real paths; `parseMainWorktree` flags a bare first entry), `runWorktreeList`/`usageRefused`/`errNoZ` (`git worktree list --porcelain -z`; when git before 2.36 refuses it, run once more without `-z` only with `allowLines`, for the repository the user runs in), `parseWorktreeRecords` (the parser `ps` shares, for both formats; paths come unquoted, so without `-z` a path with a newline is misread) |
 | `project.go` | Project directory lookup (`projectCandidates`, `findMarker`, `findProject` with a `matcher`: `hasConfig`, `isLaravelProject`, `configOrLaravel`; `findProjectHere` for `init --compose-only`, `resolveCandidate`; `lookupProject`, `within`), the not-found error and its hints, `warnProjectAbove`, the main worktree's counterpart (`counterpart`, `isProjectDir`), `surelyNotProject` (the same rule on registry keys, `Lstat` only) |
 | `ps.go` | `ps` and its registry view: `entry`, `collectEntries`/`mainEntries` (`registryView.place`/`list`, `gitInRegistryDirs`, `registryPathOK`), `noteHidden`, `foldRegistry`/`foldKey`/`foldMains` (aliases folded in memory, replaced and not-project mains marked), `psPortsCell`, `listWorktrees`/`parseWorktreeList` (on `parseWorktreeRecords`; git through `runGitList`), `attribute`, `cell`/`jsonEscape` |
-| `status.go` | `status`: `report`, `statusEnv`, `statusPorts` (`hostState`, `otherHolders`), `statusAppURL`, `upHint`, `probePort` (replaceable port probe) |
+| `status.go` | `status`: `report`, `statusEnv`, `statusPorts` (`hostState`, `otherHolders`), `statusRefs`/`statusMainEnv`, `statusAppURL`, `upHint`, `probePort` (replaceable port probe) |
 | `portsview.go` | `ports` (not `ports.go`, which allocates): `portRow`, `portsOf`, `fillHost`, `lookupOwner`/`lsofOwner`, `parseLsof` |
 | `prune.go` | `prune`: `findPrunable`, `Registry.prune`, `staleWorktreeKey`, `recheckReplaced`, `prunedMain` (`stillPrunable`), `replacementStays`, `pruneLock` (the lock `prune` takes, replaced by tests) |
 | `check.go` | `check`: `currentMain`, `checkRecord` (records the main worktree), `readMains`, `refreshMains`, `checkConflicts`, `notProjectMain`, `holder`, `suggestion` |
@@ -177,9 +177,13 @@ These come from deliberate decisions; change them only on purpose and update the
   only an allow-list of facts (never other `.env` values, and not even an invalid port value, because a port variable
   name may be any key; `APP_URL` without credentials, query and fragment), never reads a symlinked `.env`, and exits 1
   after the report when it found a problem (warnings do not). Its hints (`upHint`) and `check`'s `suggestion` name `env`
-  next to `up`, without looking for `vendor/bin/sail` (a Sail worktree before `composer install` has none; #167). A port variable that the worktree's `.env` sets on more
-  than one line is a warning (`statusDuplicates`, through `duplicateKeys`; the name, never a value; none when the
-  configuration is broken, as there are no names then; the multi-line limit of the `check` bullet applies). A recorded
+  next to `up`, without looking for `vendor/bin/sail` (a Sail worktree before `composer install` has none; #167). A
+  port variable that the worktree's `.env` sets on more than one line is a warning (`statusDuplicates`, through
+  `duplicateKeys`; the name, never a value; none when the configuration is broken, as there are no names then; the
+  multi-line limit of the `check` bullet applies), and so is one that it refers to above the line that sets it
+  (`statusRefs`, through `refsAbove` and `refWarning`, the wording of `up`'s warning; the same rules). In the main
+  worktree, whose `.env` every new worktree copies, that is the only thing `status` reads `.env` for (`statusMainEnv`,
+  through `readMainEnv`, so a link or a non-regular file is passed over in silence; #171). A recorded
   value that fails `validPort` holds no port, as in `check` and `ports`: `otherHolders` ignores it and `ps` marks it
   `(invalid)` in its `PORTS` column (`psPortsCell`; `--json` and `check`'s `portsCell` keep the value as it is).
 - **`check` writes only the registry.** It records the current repository's main worktree, if it runs in its project
@@ -213,8 +217,9 @@ These come from deliberate decisions; change them only on purpose and update the
   worktree by `up`, a main worktree by hand (`suggestion` only prints a value; `VAR=N` is shown only for a name matching
   `shellName`). Exit 1 only for a conflict (`report.finish`, shared with `status`) or an error; an error still prints
   the warnings collected so far (`printWarnings`). A variable of a record's `defaults` that the main's `.env` sets on
-  more than one line is a warning (`warnDuplicates`, from the `.env` that `readMains` already read, so a main recorded
-  by this run is checked from the next one; the name through `cell`, never a value). `duplicateKeys` reads line by line,
+  more than one line is a warning, and so is one that it refers to above the line that sets it (#171; `refsAbove`,
+  worded by `refWarning`) (`warnMainEnvs`, from the `.env` that `readMains` already read, so a main recorded by this run
+  is checked from the next one; the names through `cell`, never a value). `duplicateKeys` reads line by line,
   as `portValue` does, so a line inside a multi-line quoted value counts: a documented limit, because only the warning
   could skip such lines (it would then disagree with the port read) and a quote-aware `Set` would lose every key after
   an unclosed quote.

@@ -85,7 +85,8 @@ func cmdStatus(args []string) error {
 	}
 	if c.isMain() {
 		r.line("this is the main worktree: up, env and rm do not run here; check records its ports (up and env do too, in a worktree)")
-		return nil
+		statusMainEnv(c, r)
+		return r.finish()
 	}
 	if nativeWindows {
 		r.warn("on native Windows this report uses this worktree's Windows path and the Windows registry; WSL2 sees " +
@@ -133,9 +134,36 @@ func cmdStatus(args []string) error {
 	}
 	if env != nil {
 		statusDuplicates(r, env, vars)
+		statusRefs(r, env, vars, false)
 		statusAppURL(r, env, vars)
 	}
 	return r.finish()
+}
+
+// statusMainEnv warns, in the main worktree, about port variables that its .env refers to above the line that sets
+// them (#171): up and env never write that .env, and every new worktree copies it. Nothing else is judged there, so a
+// broken configuration or a .env that readMainEnv does not read (a link, not a regular file, too large) is passed
+// over in silence; no .env has no references.
+func statusMainEnv(c *ctx, r *report) {
+	cfg, err := c.config()
+	if err != nil {
+		return
+	}
+	if env, ok := readMainEnv(c.root); ok && env != nil {
+		statusRefs(r, env, cfg.PortVars, true)
+	}
+}
+
+// statusRefs warns about port variables that env refers to above the line that sets them (#169, #171), by name only:
+// what comes before "=" on a line may be part of a multi-line value. vars is empty when the configuration is broken.
+func statusRefs(r *report, env *envFile, vars []PortVar, main bool) {
+	names := make([]string, 0, len(vars))
+	for _, v := range vars {
+		names = append(names, v.Name)
+	}
+	if refs := env.refsAbove(names); len(refs) > 0 {
+		r.warn("%s", refWarning(".env", refs, main))
+	}
 }
 
 // windowsRecordHint warns, at position at of the warnings, about a worktree record in the Windows registry: only an

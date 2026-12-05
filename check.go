@@ -93,7 +93,7 @@ func checkRecord(r *report) (*Registry, error) {
 		return nil, err
 	}
 	fresh := readMains(pre)
-	warnDuplicates(r, fresh)
+	warnMainEnvs(r, fresh)
 	cur := currentMain(r) // read last, so the current main's record comes from the newest read of its .env
 	unlock, err := checkLock()
 	if err != nil {
@@ -139,11 +139,11 @@ func checkRecord(r *report) (*Registry, error) {
 	return reg, nil
 }
 
-// mainRefresh is what readMains found in a recorded main worktree's .env: its ports, the record they were based on, and
-// the port variables set on more than one line.
+// mainRefresh is what readMains found in a recorded main worktree's .env: its ports, the record they were based on, the
+// port variables set on more than one line, and those referred to above the line that sets them.
 type mainRefresh struct {
 	ports, basePorts, baseDefaults map[string]int
-	duplicates                     []string
+	duplicates, refs               []string
 }
 
 // readMains reads the ports of every recorded main worktree with the rule of mainPorts and the recorded defaults. A key
@@ -157,23 +157,32 @@ func readMains(reg *Registry) map[string]mainRefresh {
 		if !usableDir(k) || notProjectMain(k) {
 			continue
 		}
-		ports, duplicates, ok := mainEnvPorts(k, rec.Defaults)
+		ports, env, ok := mainEnvPorts(k, rec.Defaults)
 		if !ok {
 			continue
 		}
-		out[k] = mainRefresh{ports: ports, basePorts: rec.Ports, baseDefaults: rec.Defaults, duplicates: duplicates}
+		f := mainRefresh{ports: ports, basePorts: rec.Ports, baseDefaults: rec.Defaults}
+		if env != nil {
+			names := slices.Sorted(maps.Keys(rec.Defaults)) // refsAbove keeps the order of names
+			f.duplicates, f.refs = env.duplicateKeys(names), env.refsAbove(names)
+		}
+		out[k] = f
 	}
 	return out
 }
 
-// warnDuplicates warns about port variables that a main's .env sets on more than one line: the port is read from the
-// last line, as Sail and compose do, but Laravel's Dotenv reads the first, so the two can disagree unseen. It is only a
-// warning, and the values are not shown (a port variable name may be any key).
-func warnDuplicates(r *report, fresh map[string]mainRefresh) {
+// warnMainEnvs warns about what readMains found in the mains' .env. A port variable set on more than one line: the port
+// is read from the last line, as Sail and compose do, but Laravel's Dotenv reads the first, so the two can disagree
+// unseen. One referred to above the line that sets it (#171): there the reference is empty, and every new worktree
+// copies the line. Only warnings, and no value is shown (a port variable name may be any key).
+func warnMainEnvs(r *report, fresh map[string]mainRefresh) {
 	for _, k := range slices.Sorted(maps.Keys(fresh)) {
 		for _, name := range fresh[k].duplicates {
 			r.warn("the .env of main worktree %q sets %s on more than one line; Sail and compose use the last line, "+
 				"Laravel's Dotenv the first, so keep only one", k, cell(name))
+		}
+		if refs := fresh[k].refs; len(refs) > 0 {
+			r.warn("%s", refWarning(fmt.Sprintf("the .env of main worktree %q", k), refs, true))
 		}
 	}
 }
