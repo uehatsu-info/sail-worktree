@@ -645,10 +645,11 @@ func TestStatusHintsOnNativeWindows(t *testing.T) {
 			if err != nil {
 				t.Fatalf("err = %v\n%s", err, out)
 			}
-			want := "(Laravel's Dotenv the first); run up (or env in a project without Sail); both keep only the first\n"
+			want := "(Laravel's Dotenv the first); run up (or env in a project without Sail); up and env keep only " +
+				"the first\n"
 			if windows {
 				want = "(Laravel's Dotenv the first); run up (or env in a project without Sail) and status inside WSL2; " +
-					"both keep only the first\n"
+					"up and env keep only the first\n"
 			}
 			if !strings.Contains(out, want) || strings.Contains(out, note) != windows {
 				t.Errorf("output lacks %q or the note is wrong:\n%s", want, out)
@@ -712,7 +713,8 @@ func TestStatusWindowsRecordHintNeedsARecord(t *testing.T) {
 					t.Errorf("hint shown = %v, want %v:\n%s", strings.Contains(out, hint), want, out)
 				}
 				// The two Windows warnings stay together, the note first.
-				if want && !strings.Contains(out, "run up (or env in a project without Sail) and status there\n  - a worktree record that") {
+				if want && !strings.Contains(out, "run up (or env in a project without Sail) and status there\n"+
+					"  - a worktree record that") {
 					t.Errorf("the hint does not follow the note:\n%s", out)
 				}
 				if after, err := os.ReadFile(mustRegistryPath(t)); err != nil || string(after) != string(before) {
@@ -763,11 +765,11 @@ func TestStatusDoesNotWarnAboutReferencesWithABrokenConfiguration(t *testing.T) 
 		writeFile(t, filepath.Join(dir, configName), "{")
 	}
 	writeFile(t, filepath.Join(main, ".env"), refLine+"\nAPP_PORT=80\n")
-	for _, dir := range []string{wt, main} {
-		t.Chdir(dir)
+	for _, c := range []struct{ dir, ran string }{{wt, "problems:\n  - configuration: "}, {main, "this is the main worktree"}} {
+		t.Chdir(c.dir)
 		out, _, _ := runStatus(t)
-		if strings.Contains(out, "refers to") {
-			t.Errorf("in %q, a reference was reported without a configuration:\n%s", dir, out)
+		if !strings.Contains(out, c.ran) || strings.Contains(out, "refers to") {
+			t.Errorf("in %q, no %q or a reference was reported without a configuration:\n%s", c.dir, c.ran, out)
 		}
 	}
 }

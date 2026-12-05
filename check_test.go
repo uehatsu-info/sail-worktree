@@ -307,7 +307,8 @@ func TestCheckRefreshesOtherMainsSoUpAvoidsTheirNewPorts(t *testing.T) {
 		Mains:     map[string]MainRecord{other: mainRec(80)},
 	})
 	out, err := runCheck(t)
-	if err == nil || !strings.Contains(out, fmt.Sprintf("fix: run `sail-worktree up` (or `sail-worktree env` in a project without Sail) in %q", wt)) {
+	want := fmt.Sprintf("fix: run `sail-worktree up` (or `sail-worktree env` in a project without Sail) in %q", wt)
+	if err == nil || !strings.Contains(out, want) {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
 	// The suggestion works: up now sees 8081 as used.

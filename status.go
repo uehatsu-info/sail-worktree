@@ -84,7 +84,8 @@ func cmdStatus(args []string) error {
 		r.line("main worktree:     %q", c.mainTop)
 	}
 	if c.isMain() {
-		r.line("this is the main worktree: up, env and rm do not run here; check records its ports (up and env do too, in a worktree)")
+		r.line("this is the main worktree: up, env and rm do not run here; check records its ports (up and env do too, " +
+			"in a worktree)")
 		statusMainEnv(c, r)
 		return r.finish()
 	}
@@ -143,7 +144,7 @@ func cmdStatus(args []string) error {
 // statusMainEnv warns, in the main worktree, about port variables that its .env refers to above the line that sets
 // them (#171): up and env never write that .env, and every new worktree copies it. Nothing else is judged there, so a
 // broken configuration or a .env that readMainEnv does not read (a link, not a regular file, too large) is passed
-// over in silence; no .env has no references.
+// over in silence (a hard link is read, as status reads one in a worktree); no .env has no references.
 func statusMainEnv(c *ctx, r *report) {
 	cfg, err := c.config()
 	if err != nil {
@@ -302,7 +303,7 @@ func statusDuplicates(r *report, env *envFile, vars []PortVar) {
 		names = append(names, v.Name)
 	}
 	for _, name := range env.duplicateKeys(names) {
-		fix := upHint() + "; both keep only the first"
+		fix := upHint() + "; up and env keep only the first"
 		r.warn("%s is set on more than one line in .env; status shows the first line, but Sail and compose use the "+
 			"last (Laravel's Dotenv the first); %s", cell(name), fix)
 	}

@@ -183,7 +183,7 @@ These come from deliberate decisions; change them only on purpose and update the
   multi-line limit of the `check` bullet applies), and so is one that it refers to above the line that sets it
   (`statusRefs`, through `refsAbove` and `refWarning`, the wording of `up`'s warning; the same rules). In the main
   worktree, whose `.env` every new worktree copies, that is the only thing `status` reads `.env` for (`statusMainEnv`,
-  through `readMainEnv`, so a link or a non-regular file is passed over in silence; #171). A recorded
+  through `readMainEnv`, so a symbolic link or a non-regular file is passed over in silence; #171). A recorded
   value that fails `validPort` holds no port, as in `check` and `ports`: `otherHolders` ignores it and `ps` marks it
   `(invalid)` in its `PORTS` column (`psPortsCell`; `--json` and `check`'s `portsCell` keep the value as it is).
 - **`check` writes only the registry.** It records the current repository's main worktree, if it runs in its project
@@ -217,9 +217,9 @@ These come from deliberate decisions; change them only on purpose and update the
   worktree by `up`, a main worktree by hand (`suggestion` only prints a value; `VAR=N` is shown only for a name matching
   `shellName`). Exit 1 only for a conflict (`report.finish`, shared with `status`) or an error; an error still prints
   the warnings collected so far (`printWarnings`). A variable of a record's `defaults` that the main's `.env` sets on
-  more than one line is a warning, and so is one that it refers to above the line that sets it (#171; `refsAbove`,
-  worded by `refWarning`) (`warnMainEnvs`, from the `.env` that `readMains` already read, so a main recorded by this run
-  is checked from the next one; the names through `cell`, never a value). `duplicateKeys` reads line by line,
+  more than one line is a warning, and so is one that it refers to above the line that sets it (#171, `refsAbove` worded
+  by `refWarning`); both come from `warnMainEnvs`, from the `.env` that `readMains` already read, so a main recorded by
+  this run is checked from the next one (the names through `cell`, never a value). `duplicateKeys` reads line by line,
   as `portValue` does, so a line inside a multi-line quoted value counts: a documented limit, because only the warning
   could skip such lines (it would then disagree with the port read) and a quote-aware `Set` would lose every key after
   an unclosed quote.
