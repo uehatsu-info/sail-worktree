@@ -63,12 +63,10 @@ func TestCompileGlob(t *testing.T) {
 
 func TestParseEditorconfigNeverPanics(t *testing.T) {
 	for _, s := range []string{"", "\uFEFF", "[", "]", "[]", "=", "[*]\n=\n", "root", "[*]\nindent_size", "\r\n\r\n"} {
-		f := parseEditorconfig(s)
+		f := parseEditorconfig(s, configName)
 		var p indentProps
-		for _, sec := range f.sections {
-			for _, kv := range sec.props {
-				p.set(kv[0], kv[1])
-			}
+		for _, kv := range f.props {
+			p.set(kv[0], kv[1])
 		}
 		if got := p.indent(); got != "" {
 			t.Errorf("%q gives indent %q", s, got)
@@ -100,9 +98,9 @@ func TestIndentProps(t *testing.T) {
 		{"indent_style = tab\nindent_style = unset\nindent_size = 3", "   "},
 		{"indent_style = tabs\nindent_size = 3", "   "},
 	} {
-		f := parseEditorconfig("[*]\n" + tc.props + "\n")
+		f := parseEditorconfig("[*]\n"+tc.props+"\n", configName)
 		var p indentProps
-		for _, kv := range f.sections[0].props {
+		for _, kv := range f.props {
 			p.set(kv[0], kv[1])
 		}
 		if got := p.indent(); got != tc.want {
@@ -158,6 +156,9 @@ func TestEditorconfigIndentWalk(t *testing.T) {
 			"app/.editorconfig":         "root = true\n[*]\nindent_size = 4\n",
 			"app/laravel/.editorconfig": "[*.json]\nindent_style = tab\n",
 		}, "\t"},
+		// A header that cannot be read starts a section that matches nothing; its properties do not leak into [*].
+		{"broken header", map[string]string{"app/.editorconfig": "[*]\nindent_size = 4\n[*.md] # docs\nindent_size = 2\n"}, "    "},
+		{"unsupported glob", map[string]string{"app/.editorconfig": "[*]\nindent_size = 4\n[*.[jy]son]\nindent_size = 2\n"}, "    "},
 		{"later section wins", map[string]string{
 			"app/.editorconfig": "[*.json]\nindent_size = 2\n[*]\nindent_size = 4\n",
 		}, "    "},
@@ -195,7 +196,7 @@ func TestEditorconfigIndentUnreadable(t *testing.T) {
 	if err := os.Remove(dir); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, dir, "[*]\n"+strings.Repeat("#", maxSmallFile))
+	writeFile(t, dir, strings.Repeat("#", maxSmallFile+1))
 	if _, err := editorconfigIndent(top, filepath.Join(top, "laravel"), configName); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("an oversized .editorconfig: %v", err)
 	}

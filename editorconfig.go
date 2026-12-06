@@ -13,11 +13,12 @@ import (
 const maxIndentWidth = 16
 
 // editorconfigIndent returns the indentation that the .editorconfig files from root up to wtTop give the file name in
-// root, or "" when they give none. Both are real paths and root is inside wtTop, so the walk never leaves the
-// worktree. Files are read with readSmallFile (links followed, regular files only, 1 MiB); a missing one is skipped,
-// and any other error is returned, since the file not read may have held root = true or the deciding section.
+// root, or "" when they give none. Files are read with readSmallFile (links followed, regular files only, 1 MiB); a
+// missing one is skipped, and any other error is returned, since the file not read may have held root = true or the
+// deciding section.
 func editorconfigIndent(wtTop, root, name string) (string, error) {
 	var files []ecFile // closest first
+	target := filepath.Join(root, name)
 	for dir := root; ; {
 		path := filepath.Join(dir, ".editorconfig")
 		b, err := readSmallFile(path)
@@ -28,15 +29,15 @@ func editorconfigIndent(wtTop, root, name string) (string, error) {
 			}
 		} else if err != nil {
 			return "", err
-		} else {
-			f := parseEditorconfig(string(b))
-			f.dir = dir
+		} else if rel, err := filepath.Rel(dir, target); err == nil {
+			f := parseEditorconfig(string(b), filepath.ToSlash(rel))
 			files = append(files, f)
 			if f.root {
 				break
 			}
 		}
-		// The string compare stops at wtTop; within stops the walk too if git and realPath spell it differently.
+		// Both are real paths, so the string compare stops at wtTop; within also stops the walk if git and realPath
+		// spell wtTop differently, so it never goes above the worktree.
 		parent := filepath.Dir(dir)
 		if dir == wtTop || parent == dir || !within(wtTop, parent) {
 			break
@@ -44,50 +45,40 @@ func editorconfigIndent(wtTop, root, name string) (string, error) {
 		dir = parent
 	}
 	var p indentProps
-	target := filepath.Join(root, name)
 	for i := len(files) - 1; i >= 0; i-- {
-		rel, err := filepath.Rel(files[i].dir, target)
-		if err != nil {
-			continue
-		}
-		rel = filepath.ToSlash(rel)
-		for _, s := range files[i].sections {
-			if s.glob != nil && s.glob.MatchString(rel) {
-				for _, kv := range s.props {
-					p.set(kv[0], kv[1])
-				}
-			}
+		for _, kv := range files[i].props {
+			p.set(kv[0], kv[1])
 		}
 	}
 	return p.indent(), nil
 }
 
+// ecFile is what one .editorconfig says about one file: root = true in its preamble, and the indentation properties
+// of the sections that match the file, in file order. Matching while parsing keeps nothing of the other sections.
 type ecFile struct {
-	dir      string
-	root     bool
-	sections []ecSection
+	root  bool
+	props [][2]string // lower-cased key and value
 }
 
-type ecSection struct {
-	glob  *regexp.Regexp // nil: a glob outside the supported subset, which matches nothing
-	props [][2]string    // lower-cased key and value, in file order
-}
-
-// parseEditorconfig reads the INI form of the EditorConfig spec. It never fails: a line it cannot read is ignored.
-// There are no inline comments (the current spec), so "indent_size = 4 # x" is an invalid value.
-func parseEditorconfig(s string) ecFile {
+// parseEditorconfig reads the INI form of the EditorConfig spec for the file at rel (slash-separated, relative to the
+// .editorconfig's directory). It never fails: a line it cannot read is ignored, and a section header it cannot read
+// (such as "[*.md] # docs") starts a section that matches nothing, so its properties go nowhere. There are no inline
+// comments (the current spec), so "indent_size = 4 # x" is an invalid value.
+func parseEditorconfig(s, rel string) ecFile {
 	var f ecFile
 	s = strings.TrimPrefix(s, "\uFEFF")
-	var cur *ecSection
+	preamble, match := true, false
 	for _, line := range strings.Split(s, "\n") {
 		line = strings.Trim(line, " \t\r")
 		if line == "" || line[0] == '#' || line[0] == ';' {
 			continue
 		}
 		if line[0] == '[' {
+			preamble, match = false, false
 			if len(line) >= 2 && line[len(line)-1] == ']' {
-				f.sections = append(f.sections, ecSection{glob: compileGlob(line[1 : len(line)-1])})
-				cur = &f.sections[len(f.sections)-1]
+				if re := compileGlob(line[1 : len(line)-1]); re != nil {
+					match = re.MatchString(rel)
+				}
 			}
 			continue
 		}
@@ -97,13 +88,14 @@ func parseEditorconfig(s string) ecFile {
 		}
 		k = strings.ToLower(strings.TrimSpace(k))
 		v = strings.ToLower(strings.TrimSpace(v))
-		if cur == nil {
+		switch {
+		case preamble:
 			if k == "root" && v == "true" {
 				f.root = true
 			}
-			continue
+		case match && (k == "indent_style" || k == "indent_size" || k == "tab_width"):
+			f.props = append(f.props, [2]string{k, v})
 		}
-		cur.props = append(cur.props, [2]string{k, v})
 	}
 	return f
 }
@@ -112,8 +104,9 @@ func parseEditorconfig(s string) ecFile {
 // .editorconfig's directory, or nil when the name is outside the supported subset: literals, *, **, ?, and a brace
 // list {a,b} of two or more alternatives without nesting. Brace lists and ** are kept for the usual [*.{json,yml}] and
 // [**.json] forms. Character classes, {n1..n2} ranges, nested braces, {single} (a literal in the spec), backslash
-// escapes and an empty name are not read. A name without / matches the base name at any depth; with one, it is
-// relative to the directory (a leading / dropped), and a /**/ also matches a single /.
+// escapes and an empty name are not read. A name without / matches the base name at any depth; with one (also only
+// inside braces, as in {a/b,c}), it is relative to the directory (a leading / dropped), and a /**/ also matches a
+// single /.
 func compileGlob(g string) *regexp.Regexp {
 	if g == "" {
 		return nil
@@ -235,6 +228,7 @@ func indentWidth(v string) int {
 // 1 to maxIndentWidth spaces; "" for anything else, such as a one-line file or spaces followed by a tab.
 func existingIndent(b []byte) string {
 	lines := strings.Split(string(b), "\n")
+	// The first line is the opening brace, or the whole of a one-line file; its indent says nothing.
 	for _, line := range lines[min(1, len(lines)):] {
 		line = strings.TrimSuffix(line, "\r")
 		if line == "" || (line[0] != ' ' && line[0] != '\t') {

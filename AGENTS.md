@@ -43,7 +43,7 @@ Commands: `init [--compose-only]`, `up [args...]`, `env`, `stop`, `rm [--registr
 | `lock.go` | The registry lock: `lockRegistry`, `breakStale`, `claimStale`/`claimPath`, `releaser`, `lockTiming` |
 | `links_unix.go` / `links_other.go` | Build-tagged helpers (`O_NOFOLLOW`, `O_NONBLOCK`, `O_NOCTTY`, hard link count) |
 | `sanctum.go` | `SANCTUM_STATEFUL_DOMAINS`: `statefulDomain`, `strIs`, `sanctumUnquote`, `statefulDisabled`, `addStatefulDomain` |
-| `editorconfig.go` | The indentation `init` writes `.sail-worktree.json` with: `editorconfigIndent` (the walk), `parseEditorconfig`, `compileGlob`, `indentProps`, `existingIndent` |
+| `editorconfig.go` | The indentation `init` writes `.sail-worktree.json` with: `editorconfigIndent` (the walk), `parseEditorconfig` (matches while it parses), `compileGlob`, `indentProps`, `indentWidth`/`maxIndentWidth`, `existingIndent` |
 | `sail_worktree_test.go`, `project_test.go`, `detect_test.go`, `sanctum_test.go`, `ps_test.go`, `registry_test.go`, `lock_test.go`, `status_test.go`, `portsview_test.go`, `check_test.go`, `prune_test.go`, `editorconfig_test.go`, `links_unix_test.go` | Tests |
 | `.github/workflows/ci.yml`, `release.yml`, `.github/dependabot.yml`, `.goreleaser.yaml` | CI and release |
 
@@ -411,11 +411,12 @@ These come from deliberate decisions; change them only on purpose and update the
     any other read error (a dangling link, not a regular file, over 1 MiB, permission) drops `.editorconfig` entirely,
     since the file not read might have held `root = true`, with one warning through `escapeControl` (a
     `*os.PathError` carries a path from the checkout unquoted), never an error. Parsing never fails: no inline
-    comments, keys and the values used are lower-cased. Values: `indent_style = tab` is a tab; otherwise a numeric
-    `indent_size` (1 to 16), or `tab_width` when `indent_size = tab`, is that many spaces, also without
-    `indent_style` (a choice: JSON formatters default to spaces); anything else decides nothing. Globs
-    (`compileGlob`, an anchored `regexp`, case-sensitive) are a subset: literals, `*`, `**`, `?` and one level of
-    `{a,b}` with two or more alternatives; a name without `/` matches the base name at any depth, one with `/` is
+    comments, keys and the values used are lower-cased, a section header it cannot read (`[*.md] # docs`) matches
+    nothing, and only the properties of matching sections are kept. Values: `indent_style = tab` is a tab; otherwise
+    a numeric `indent_size` (1 to 16), or `tab_width` when `indent_size = tab`, is that many spaces, also without
+    `indent_style` (a choice: JSON formatters default to spaces); anything else decides nothing. Globs (`compileGlob`,
+    an anchored `regexp`, case-sensitive) are a subset: literals, `*`, `**`, `?` and one level of `{a,b}` with two or
+    more alternatives; a name without `/` matches the base name at any depth, one with `/` (also only inside braces) is
     relative to the file's directory, and `a/**/b` also matches `a/b`. Character classes, `{n1..n2}`, nested braces,
     `{single}` (a literal in the spec), backslash escapes and an empty name make the section match nothing.
   - A configuration error is kept in `ctx.cfgErr` and returned by `ctx.config()` after the main-worktree refusal; no
