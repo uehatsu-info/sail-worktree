@@ -208,3 +208,145 @@ func TestEditorconfigIndentUnreadable(t *testing.T) {
 		t.Errorf("a dangling .editorconfig link: %v", err)
 	}
 }
+
+// twoSpaceConfig is what init wrote before #173 for sampleCompose, and still writes without .editorconfig or a file.
+const twoSpaceConfig = `{
+  "compose": "compose.yaml",
+  "port_vars": [
+    {
+      "name": "APP_PORT",
+      "default": 80
+    },
+    {
+      "name": "VITE_PORT",
+      "default": 5173
+    },
+    {
+      "name": "FORWARD_DB_PORT",
+      "default": 3306
+    }
+  ]
+}
+`
+
+// initWritten runs init and returns the file it wrote, checked to load with loadConfig, and what it printed on stderr.
+func initWritten(t *testing.T, dir string, args ...string) (string, string) {
+	t.Helper()
+	errOut := captureStderr(t)
+	captureStdoutFile(t)
+	if err := cmdInit(args); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, configName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := loadConfig(dir); err != nil || c.Compose != "compose.yaml" || len(c.PortVars) != 3 {
+		t.Errorf("loadConfig = %+v, %v", c, err)
+	}
+	return string(b), errOut.String()
+}
+
+func withIndent(indent string) string { return strings.ReplaceAll(twoSpaceConfig, "  ", indent) }
+
+func TestInitIndentation(t *testing.T) {
+	project := map[string]string{"laravel/compose.yaml": sampleCompose, "laravel/artisan": "x\n"}
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"two spaces by default", nil, twoSpaceConfig},
+		{"four spaces", map[string]string{".editorconfig": "root = true\n\n[*]\nindent_style = space\nindent_size = 4\n"}, withIndent("    ")},
+		{"tab", map[string]string{".editorconfig": "[*.{json,yml}]\nindent_style = tab\n"}, withIndent("\t")},
+		{"indent_size = tab", map[string]string{".editorconfig": "[*]\nindent_size = tab\ntab_width = 3\n"}, withIndent("   ")},
+		{"markdown only", map[string]string{".editorconfig": "[*.md]\nindent_size = 4\n"}, twoSpaceConfig},
+		{"nested file wins", map[string]string{
+			".editorconfig":         "root = true\n[*]\nindent_size = 4\n",
+			"laravel/.editorconfig": "[.sail-worktree.json]\nindent_size = 3\n",
+		}, withIndent("   ")},
+		{"root = true in the project", map[string]string{
+			".editorconfig":         "[*]\nindent_style = tab\n",
+			"laravel/.editorconfig": "root = true\n",
+		}, twoSpaceConfig},
+		{"path glob", map[string]string{".editorconfig": "[laravel/*.json]\nindent_size = 4\n"}, withIndent("    ")},
+		{"existing file kept", map[string]string{"laravel/" + configName: withIndent("    ")}, withIndent("    ")},
+		{"existing tab file kept", map[string]string{"laravel/" + configName: withIndent("\t")}, withIndent("\t")},
+		{".editorconfig over an existing file", map[string]string{
+			".editorconfig":         "[*]\nindent_size = 4\n",
+			"laravel/" + configName: twoSpaceConfig,
+		}, withIndent("    ")},
+		{"no decision from .editorconfig keeps the file's", map[string]string{
+			".editorconfig":         "[*]\nindent_style = space\n",
+			"laravel/" + configName: withIndent("\t"),
+		}, withIndent("\t")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{}
+			for k, v := range project {
+				files[k] = v
+			}
+			for k, v := range tc.files {
+				files[k] = v
+			}
+			top := initRepo(t, files, "laravel")
+			got, errOut := initWritten(t, filepath.Join(top, "laravel"))
+			if got != tc.want {
+				t.Errorf("wrote\n%s\nwant\n%s", got, tc.want)
+			}
+			if errOut != "" {
+				t.Errorf("stderr = %q", errOut)
+			}
+		})
+	}
+}
+
+// A file above the worktree root is never read, even without root = true.
+func TestInitIndentationNeverAboveTheWorktree(t *testing.T) {
+	top := initRepo(t, map[string]string{"compose.yaml": sampleCompose, "artisan": "x\n"}, ".")
+	writeFile(t, filepath.Join(filepath.Dir(top), ".editorconfig"), "[*]\nindent_style = tab\n")
+	if got, _ := initWritten(t, top); got != twoSpaceConfig {
+		t.Errorf("wrote\n%s", got)
+	}
+}
+
+func TestInitIndentationComposeOnly(t *testing.T) {
+	top := initRepo(t, map[string]string{"rust/compose.yaml": sampleCompose, ".editorconfig": "[*]\nindent_size = 4\n"}, "rust")
+	if got, _ := initWritten(t, filepath.Join(top, "rust"), "--compose-only"); got != withIndent("    ") {
+		t.Errorf("wrote\n%s", got)
+	}
+}
+
+// An .editorconfig that cannot be read never fails init: it is skipped with a warning.
+func TestInitIndentationUnreadableEditorconfig(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		make       func(t *testing.T, path string)
+	}{
+		{"directory", "is not a regular file", func(t *testing.T, path string) {
+			if err := os.Mkdir(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"oversized", "is larger than", func(t *testing.T, path string) {
+			writeFile(t, path, strings.Repeat("#", maxSmallFile+1))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			top := initRepo(t, map[string]string{
+				"laravel/compose.yaml": sampleCompose, "laravel/artisan": "x\n",
+				".editorconfig":         "[*]\nindent_size = 4\n",
+				"laravel/" + configName: withIndent("\t"),
+			}, "laravel")
+			tc.make(t, filepath.Join(top, "laravel", ".editorconfig"))
+			got, errOut := initWritten(t, filepath.Join(top, "laravel"))
+			// The outer .editorconfig is not used either: the unread file might have said root = true.
+			if got != withIndent("\t") {
+				t.Errorf("wrote\n%s", got)
+			}
+			if !strings.HasPrefix(errOut, "warning: .editorconfig not used: ") || !strings.Contains(errOut, tc.want) {
+				t.Errorf("stderr = %q", errOut)
+			}
+		})
+	}
+}
