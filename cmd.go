@@ -66,7 +66,7 @@ func cmdInit(args []string) error {
 		return projectNotFoundError(wtTop, prefix)
 	}
 	path := filepath.Join(root, configName)
-	compose, existed := initCompose(root, cand.marker)
+	compose, existed, old := initCompose(root, cand.marker)
 	if compose == "" {
 		return fmt.Errorf("no compose file (%s) found in %q", strings.Join(composeNames, ", "), root)
 	}
@@ -77,7 +77,7 @@ func cmdInit(args []string) error {
 	if len(cfg.PortVars) == 0 {
 		return noPortVarError(filepath.Join(root, compose))
 	}
-	data, _ := json.MarshalIndent(cfg, "", "  ")
+	data, _ := json.MarshalIndent(cfg, "", initIndent(wtTop, root, old))
 	// The project directory may be any subdirectory, so never write through a link placed there.
 	if err := writeFileNoFollow(path, append(data, '\n'), 0o644); err != nil {
 		if errors.Is(err, errNotOwnFile) {
@@ -112,23 +112,42 @@ func noPortVarError(compose string) error {
 
 // initCompose picks the compose file init detects from. An existing .sail-worktree.json is read best effort only to
 // keep its compose value; a value that is unsafe or does not open as a regular file falls back to the standard names
-// (the write refuses a linked or non-regular .sail-worktree.json later). existed reports a file to be replaced.
-func initCompose(root, marker string) (compose string, existed bool) {
+// (the write refuses a linked or non-regular .sail-worktree.json later). existed reports a file to be replaced, and
+// content is what was read of it, for its indentation.
+func initCompose(root, marker string) (compose string, existed bool, content []byte) {
 	if marker != configName {
-		return marker, false
+		return marker, false, nil
 	}
-	if b, err := readSmallFile(filepath.Join(root, configName)); err == nil {
+	b, err := readSmallFile(filepath.Join(root, configName))
+	if err == nil {
 		var old Config
 		if json.Unmarshal(b, &old) == nil && !unsafeComposePath(old.Compose) {
 			if _, err := readSmallFile(filepath.Join(root, old.Compose)); err == nil {
-				return old.Compose, true
+				return old.Compose, true, b
 			}
 		}
 	}
 	if name, ok, err := findMarker(root, composeNames); err == nil && ok {
-		return name, true
+		return name, true, b
 	}
-	return "", true
+	return "", true, b
+}
+
+// initIndent picks the indentation of the .sail-worktree.json init writes: what .editorconfig says (the project's
+// declared style, so a file an older init wrote with two spaces is fixed), else that of the file it replaces, else two
+// spaces. An .editorconfig that cannot be read is skipped with a warning; it never fails init.
+func initIndent(wtTop, root string, old []byte) string {
+	indent, err := editorconfigIndent(wtTop, root, configName)
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: .editorconfig not used: %s\n", escapeControl(err.Error()))
+	}
+	if indent == "" {
+		indent = existingIndent(old)
+	}
+	if indent == "" {
+		indent = "  "
+	}
+	return indent
 }
 
 // ctx is the information shared by the commands that run inside a worktree.

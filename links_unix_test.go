@@ -413,3 +413,32 @@ func TestLoadRegistryRefusesAFIFOOrADevice(t *testing.T) {
 		}
 	}
 }
+
+// A FIFO named .editorconfig is refused before it is opened and never fails init.
+func TestInitIndentationFIFOEditorconfig(t *testing.T) {
+	top := initRepo(t, map[string]string{"compose.yaml": sampleCompose, "artisan": "x\n"}, ".")
+	if err := syscall.Mkfifo(filepath.Join(top, ".editorconfig"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, errOut := initWritten(t, top)
+	if got != twoSpaceConfig || !strings.Contains(errOut, "is not a regular file") {
+		t.Errorf("wrote\n%s\nstderr = %q", got, errOut)
+	}
+}
+
+// The warning escapes what the error carries unquoted: an *os.PathError names a directory from the checkout.
+func TestInitIndentationWarningIsEscaped(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file of mode 0")
+	}
+	top := initRepo(t, map[string]string{"a\x1bb/compose.yaml": sampleCompose, "a\x1bb/artisan": "x\n"}, "a\x1bb")
+	ec := filepath.Join(top, "a\x1bb", ".editorconfig")
+	writeFile(t, ec, "[*]\nindent_size = 4\n")
+	if err := os.Chmod(ec, 0); err != nil {
+		t.Fatal(err)
+	}
+	got, errOut := initWritten(t, filepath.Join(top, "a\x1bb"))
+	if got != twoSpaceConfig || strings.Contains(errOut, "\x1b") || !strings.Contains(errOut, `a\x1bb`) {
+		t.Errorf("wrote\n%s\nstderr = %q", got, errOut)
+	}
+}
