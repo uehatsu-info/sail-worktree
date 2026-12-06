@@ -29,7 +29,7 @@ Commands: `init [--compose-only]`, `up [args...]`, `env`, `stop`, `rm [--registr
 | File | Role |
 |---|---|
 | `main.go` | Command dispatch (`run`, `helpRequested`: `-h`/`--help` of every command), usage text, `version`, `printErr`/`escapeControl` |
-| `cmd.go` | `init` (`--compose-only`), `up`, `env` (`cmdEnv`), `writePorts` (the steps `up` and `env` share; `portRefWarning`/`refWarning`, shared with `status` and `check`), `stop`, `rm`, `rmRegistryOnly` (`rm --registry-only`; `heldRecord`, `release`), `parseRmArgs`, `parseYes`/`confirm` (the `-y` argument and prompt of `rm` and `prune`), `mainPorts`/`readMainEnv`/`portsFromEnv`/`mainEnvPorts` (a main worktree's ports), `mainRead`/`recordMainRead`, `upLock` (the lock `up` and `env` take, replaced by tests), `readCopySource` (the source of a new `.env`), `readOwnEnvExample` (the `.env` source in a bare layout), `nativeWindows`/`nativeWindowsError` (`up`, `env` and `stop` refused on native Windows), error messages (`overrideError`), `sailPath`, `cleanEnv`/`filterEnv`/`dropsEnv`/`droppedNames`, `runOutput`/`output` (read-only queries) |
+| `cmd.go` | `init` (`--compose-only`; `initCompose`, `initIndent`: the indentation of the file it writes), `up`, `env` (`cmdEnv`), `writePorts` (the steps `up` and `env` share; `portRefWarning`/`refWarning`, shared with `status` and `check`), `stop`, `rm`, `rmRegistryOnly` (`rm --registry-only`; `heldRecord`, `release`), `parseRmArgs`, `parseYes`/`confirm` (the `-y` argument and prompt of `rm` and `prune`), `mainPorts`/`readMainEnv`/`portsFromEnv`/`mainEnvPorts` (a main worktree's ports), `mainRead`/`recordMainRead`, `upLock` (the lock `up` and `env` take, replaced by tests), `readCopySource` (the source of a new `.env`), `readOwnEnvExample` (the `.env` source in a bare layout), `nativeWindows`/`nativeWindowsError` (`up`, `env` and `stop` refused on native Windows), error messages (`overrideError`), `sailPath`, `cleanEnv`/`filterEnv`/`dropsEnv`/`droppedNames`, `runOutput`/`output` (read-only queries) |
 | `env.go` | `.env` parsing and writing (`Raw`, `Get`, `Set`, `portValue`, `duplicateKeys`, `refsAbove`), port variable detection, override keys, `checkOwnEnv`, `readEnv`/`readEnvIfRegular`/`readOwnEnv` (`readRegularEnv`, `parseEnvFile`, the 1 MiB limit), `writeFileNoFollow` |
 | `config.go` | `.sail-worktree.json` (project config, `validatePortVars`), `detectConfig`, `readSmallFile`/`readBounded`/`openRegular`, the port registry (`loadRegistry`, `maxRegistryFile`, `writeFileAtomic`, `validKey`/`windowsDriveKey`/`keyLinksOK`/`linksStayLocal`, `usableDir`, `MainRecord`, `recordMain`, `forgetWorktree`), `unsafeComposePath`, `composeInsideProject`, `Registry.migrate` (`aliasesOf`, `migrateAliases`), `replacedMain`/`markedBelow`/`projectMarkers` (main records a move left behind) |
 | `ports.go` | Port allocation, `portFree`, `loopbackBindBlocked` |
@@ -43,7 +43,8 @@ Commands: `init [--compose-only]`, `up [args...]`, `env`, `stop`, `rm [--registr
 | `lock.go` | The registry lock: `lockRegistry`, `breakStale`, `claimStale`/`claimPath`, `releaser`, `lockTiming` |
 | `links_unix.go` / `links_other.go` | Build-tagged helpers (`O_NOFOLLOW`, `O_NONBLOCK`, `O_NOCTTY`, hard link count) |
 | `sanctum.go` | `SANCTUM_STATEFUL_DOMAINS`: `statefulDomain`, `strIs`, `sanctumUnquote`, `statefulDisabled`, `addStatefulDomain` |
-| `sail_worktree_test.go`, `project_test.go`, `detect_test.go`, `sanctum_test.go`, `ps_test.go`, `registry_test.go`, `lock_test.go`, `status_test.go`, `portsview_test.go`, `check_test.go`, `prune_test.go`, `links_unix_test.go` | Tests |
+| `editorconfig.go` | The indentation `init` writes `.sail-worktree.json` with: `editorconfigIndent` (the walk), `parseEditorconfig`, `compileGlob`, `indentProps`, `existingIndent` |
+| `sail_worktree_test.go`, `project_test.go`, `detect_test.go`, `sanctum_test.go`, `ps_test.go`, `registry_test.go`, `lock_test.go`, `status_test.go`, `portsview_test.go`, `check_test.go`, `prune_test.go`, `editorconfig_test.go`, `links_unix_test.go` | Tests |
 | `.github/workflows/ci.yml`, `release.yml`, `.github/dependabot.yml`, `.goreleaser.yaml` | CI and release |
 
 State outside the repository: the port registry is `os.UserConfigDir()/sail-worktree/registry.json`. The project
@@ -395,9 +396,28 @@ These come from deliberate decisions; change them only on purpose and update the
   - Detection (`detectConfig`, `detectPortVars`) takes only host port mappings (`${X_PORT:-n}:`) with a default between
     1 and 65535, because `up` rewrites every variable it detects; a usual `environment:` entry such as
     `DB_PORT=${DB_PORT:-3306}` must not match. It is a line heuristic, not a YAML parser: only `- ...` list lines are
-    read. The compose file and `.sail-worktree.json` are read with `readSmallFile` (`openRegular`: a regular file by a
-    `Stat` before the open and again after it, a non-blocking open with `O_NOCTTY`, at most 1 MiB, an error rather
-    than a cut).
+    read. The compose file, `.sail-worktree.json` and `init`'s `.editorconfig` files are read with `readSmallFile`
+    (`openRegular`: a regular file by a `Stat` before the open and again after it, a non-blocking open with
+    `O_NOCTTY`, at most 1 MiB, an error rather than a cut).
+  - `init` indents the file it writes (`json.MarshalIndent`, LF and a final newline always; `end_of_line` and
+    `insert_final_newline` are not read) by `initIndent` (#173): what `.editorconfig` gives `.sail-worktree.json` in the
+    project directory first (the project's declared style, so a file an older `init` wrote with two spaces is fixed),
+    else the indent of the first indented line of the file it replaces (the bytes `initCompose` already read; a tab or
+    1 to 16 spaces), else two spaces. `editorconfigIndent` reads `.editorconfig` in the real project directory and its
+    lexical parents up to `wtTop`, never above it (the string compare and `within`), closest first, and stops after a
+    file whose preamble has `root = true`; files apply from the outermost, sections in order, the last valid value
+    winning (`unset` clears, an invalid value is ignored). Links are followed (`readSmallFile`), so a linked
+    `.editorconfig` may be read outside the worktree; only an indent comes out of it. A missing file is skipped, but
+    any other read error (a dangling link, not a regular file, over 1 MiB, permission) drops `.editorconfig` entirely,
+    since the file not read might have held `root = true`, with one warning through `escapeControl` (a
+    `*os.PathError` carries a path from the checkout unquoted), never an error. Parsing never fails: no inline
+    comments, keys and the values used are lower-cased. Values: `indent_style = tab` is a tab; otherwise a numeric
+    `indent_size` (1 to 16), or `tab_width` when `indent_size = tab`, is that many spaces, also without
+    `indent_style` (a choice: JSON formatters default to spaces); anything else decides nothing. Globs
+    (`compileGlob`, an anchored `regexp`, case-sensitive) are a subset: literals, `*`, `**`, `?` and one level of
+    `{a,b}` with two or more alternatives; a name without `/` matches the base name at any depth, one with `/` is
+    relative to the file's directory, and `a/**/b` also matches `a/b`. Character classes, `{n1..n2}`, nested braces,
+    `{single}` (a literal in the spec), backslash escapes and an empty name make the section match nothing.
   - A configuration error is kept in `ctx.cfgErr` and returned by `ctx.config()` after the main-worktree refusal; no
     command reads `ctx.cfg` directly. `stop` fails on it too, as it did with a broken file. The exception: `stop` and
     `rm` take a reserved name found by detection (`reservedPortVarError`, through `ctx.teardownConfig()`): they write no
